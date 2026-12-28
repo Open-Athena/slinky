@@ -16,10 +16,13 @@ export interface Media {
 }
 
 export interface PostMedia {
-  author: string; // handle, without `@`
-  text: string;   // the post's text / caption
-  media: Media[]; // in post order
+  author: string;   // handle, without `@`
+  profile?: string; // the author's profile URL
+  text: string;     // the post's text / caption
+  media: Media[];   // in post order
 }
+
+const xProfile = (handle: string) => (handle ? { profile: `https://x.com/${handle}` } : {});
 
 const video = (url: string): Media => ({ kind: 'video', url });
 
@@ -97,7 +100,8 @@ export function fxMedia(json: unknown): PostMedia | null {
     .map((v) => (v.formats ? pickFormat(v.formats) : null) ?? v.url ?? null)
     .filter((u): u is string => !!u)
     .map(video);
-  return { author: status.author?.screen_name ?? '', text: status.text ?? '', media };
+  const author = status.author?.screen_name ?? '';
+  return { author, ...xProfile(author), text: status.text ?? '', media };
 }
 
 // The vxtwitter API (`api.vxtwitter.com/i/status/<id>`), the fallback when fxtwitter refuses
@@ -111,7 +115,7 @@ export function vxMedia(json: unknown): PostMedia | null {
     .map((m) => m.url)
     .filter((u): u is string => !!u)
     .map(video);
-  return { author: t.user_screen_name, text: t.text ?? '', media };
+  return { author: t.user_screen_name, ...xProfile(t.user_screen_name), text: t.text ?? '', media };
 }
 
 interface FxStatus {
@@ -136,8 +140,10 @@ export function instagramEmbedMedia(html: string): PostMedia | null {
   }
   if (!media) return null;
   const nodes = media.edge_sidecar_to_children?.edges?.map((e) => e.node) ?? [media];
+  const author = media.owner?.username ?? '';
   return {
-    author: media.owner?.username ?? '',
+    author,
+    ...(author ? { profile: `https://www.instagram.com/${author}/` } : {}),
     text: media.edge_media_to_caption?.edges?.[0]?.node?.text ?? '',
     media: nodes.flatMap((n): Media[] =>
       n.is_video && n.video_url ? [video(n.video_url)] : n.display_url ? [{ kind: 'image', url: n.display_url }] : []),
@@ -158,9 +164,10 @@ interface IgMedia extends IgNode {
 export const COMMENT_MAX = 300;
 const COMMENT_LINES = 6;
 
-// The upload's comment: `*@author*`, then the post's text as a `>` quote (escaped for mrkdwn;
-// runs of blank lines collapsed; cut at COMMENT_LINES lines and COMMENT_MAX code points).
-export function uploadComment(post: Pick<PostMedia, 'author' | 'text'>): string {
+// The upload's comment: `*@author*` (linked to their profile: a link in an upload's comment
+// doesn't unfurl, verified 2026-12-28), then the post's text as a `>` quote (escaped for
+// mrkdwn; runs of blank lines collapsed; cut at COMMENT_LINES lines and COMMENT_MAX code points).
+export function uploadComment(post: Pick<PostMedia, 'author' | 'profile' | 'text'>): string {
   let lines = post.text.split('\n').map((l) => l.replace(/\s+/g, ' ').trim())
     .filter((l, i, all) => l || (i > 0 && all[i - 1]));
   while (lines.at(-1) === '') lines.pop();
@@ -172,7 +179,8 @@ export function uploadComment(post: Pick<PostMedia, 'author' | 'text'>): string 
     cut = true;
   }
   if (cut) text = `${text}…`;
-  const who = post.author ? `*@${escape(post.author)}*` : '';
+  const handle = `@${escape(post.author)}`;
+  const who = post.author ? `*${post.profile ? `<${post.profile}|${handle}>` : handle}*` : '';
   const quote = text ? escape(text).split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n') : '';
   return [who, quote].filter(Boolean).join('\n');
 }

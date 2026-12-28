@@ -13,7 +13,7 @@ On a channel message (anyone's) that links to an X or Instagram post, slinky rep
 > Looks like a bike lane is back on the menu.
 ```
 
-(escaped; line breaks kept, runs of blank lines collapsed; cut at 6 lines / 300 code points). Hosts are configured by `MEDIA_HOSTS`, which is empty (off) by default.
+(escaped; line breaks kept, runs of blank lines collapsed; cut at 6 lines / 300 code points). The handle links to the author's profile (`x.com/<handle>`, `instagram.com/<handle>/`): links in an upload's comment don't unfurl (verified 2026-12-28: no preview after 40 s, for an Instagram and an X profile link, while the same links in a `chat.postMessage` with unfurls off then given the file by `chat.update` `file_ids` didn't either). Hosts are configured by `MEDIA_HOSTS`, which is empty (off) by default.
 
 - **What's uploaded.** X: a post's videos and GIFs (MP4s), not its photos, which Slack's own preview shows. Instagram: its videos and photos, a carousel's items in order; a reel with licensed music (no `video_url`) gets its cover photo.
 - **Size.** At most 4 files per message, each capped at `MEDIA_MAX_MB` (default 25). For X, the variant is chosen by bitrate (`pickFormat`: the highest MP4 at or under 2.5 Mbps, about 720p, else the lowest), since `.url` is the 4K file. The download checks `Content-Length` before reading the body, and the type (`video/*` or `image/*`).
@@ -46,6 +46,5 @@ URL shapes: X `x.com|twitter.com|mobile.twitter.com|fixupx.com|fxtwitter.com|vxt
 
 ## Open
 
-- Does a link in a file comment (the sanitize note's clean URL) unfurl? If it does, suppress it.
 - A screenshot of the post (e.g. for X text posts, quote posts) would need a headless browser (Cloudflare Browser Rendering); the quote + media covers most of it.
 - TikTok.

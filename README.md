@@ -36,7 +36,7 @@ Slack only plays video inline for a few providers (YouTube, Vimeo, …): an X li
 > Looks like a bike lane is back on the menu.
 ```
 
-(the text cut at 6 lines / 300 characters). If sanitize also has a `(sans tracking: …)` note for the message, it goes in the same comment rather than a separate reply. While slinky works, the message carries a `WORKING_EMOJI` reaction (default ⏳; needs `reactions:write`).
+(the handle links to the author's profile, with no preview: links in an upload's comment don't unfurl; the text cut at 6 lines / 300 characters). If sanitize also has a `(sans tracking: …)` note for the message, it goes in the same comment rather than a separate reply. While slinky works, the message carries a `WORKING_EMOJI` reaction (default ⏳; needs `reactions:write`).
 
 - **X**: videos only (Slack's own preview shows the photos), via the [FxTwitter API][fxtwitter], else the [vxTwitter API][vxtwitter] (each sometimes answers a Worker with a Cloudflare block page); the ≈720p MP4 (the highest bitrate ≤ 2.5 Mbps), not the 4K one.
 - **Instagram**: videos and photos (a carousel's items in order), via the post's own embed page (`/p/<code>/embed/captioned/`), falling back to the InstaFix mirror `eeinstagram.com`. A reel with licensed music can't be embedded: its cover photo stands in. `instagram.com/share/…` links are resolved first.

@@ -78,6 +78,7 @@ describe('fxMedia', () => {
     };
     expect(fxMedia(json)).toEqual({
       author: 'SpaceX',
+      profile: 'https://x.com/SpaceX',
       text: 'Mechazilla catches Starship!',
       media: [{ kind: 'video', url: 'https://video.twimg.com/720.mp4' }, { kind: 'video', url: 'https://video.twimg.com/gif.mp4' }],
     });
@@ -85,7 +86,7 @@ describe('fxMedia', () => {
 
   test('no media for a text post; null for an error body', () => {
     expect([fxMedia({ status: { text: 'hi', author: { screen_name: 'a' } } }), fxMedia({ code: 404, message: 'NOT_FOUND' })])
-      .toEqual([{ author: 'a', text: 'hi', media: [] }, null]);
+      .toEqual([{ author: 'a', profile: 'https://x.com/a', text: 'hi', media: [] }, null]);
   });
 });
 
@@ -101,7 +102,7 @@ describe('vxMedia', () => {
       ],
     };
     expect([vxMedia(json), vxMedia({ error: 'Failed to scan your link!' })]).toEqual([
-      { author: 'SouthPark', text: 'South America is all new', media: [{ kind: 'video', url: 'https://video.twimg.com/v.mp4' }, { kind: 'video', url: 'https://video.twimg.com/g.mp4' }] },
+      { author: 'SouthPark', profile: 'https://x.com/SouthPark', text: 'South America is all new', media: [{ kind: 'video', url: 'https://video.twimg.com/v.mp4' }, { kind: 'video', url: 'https://video.twimg.com/g.mp4' }] },
       null,
     ]);
   });
@@ -117,7 +118,7 @@ describe('instagramEmbedMedia', () => {
       context: { copyright_blocked: false },
       gql_data: { shortcode_media: { is_video: true, video_url: 'https://cdn/r.mp4', display_url: 'https://cdn/r.jpg', owner: { username: 'porsche' }, edge_media_to_caption: caption('The view') } },
     });
-    expect(instagramEmbedMedia(html)).toEqual({ author: 'porsche', text: 'The view', media: [{ kind: 'video', url: 'https://cdn/r.mp4' }] });
+    expect(instagramEmbedMedia(html)).toEqual({ author: 'porsche', profile: 'https://www.instagram.com/porsche/', text: 'The view', media: [{ kind: 'video', url: 'https://cdn/r.mp4' }] });
   });
 
   test("a carousel's photos and videos, in order", () => {
@@ -137,6 +138,7 @@ describe('instagramEmbedMedia', () => {
     });
     expect(instagramEmbedMedia(html)).toEqual({
       author: 'hellgateny',
+      profile: 'https://www.instagram.com/hellgateny/',
       text: 'Looks like a bike lane is back on the menu.',
       media: [{ kind: 'image', url: 'https://cdn/1.jpg' }, { kind: 'video', url: 'https://cdn/2.mp4' }, { kind: 'image', url: 'https://cdn/3.jpg' }],
     });
@@ -145,7 +147,7 @@ describe('instagramEmbedMedia', () => {
   test("a music-blocked reel's cover; null without post data", () => {
     const blocked = page({ context: { copyright_blocked: true }, gql_data: { shortcode_media: { is_video: true, display_url: 'https://cdn/cover.jpg', owner: { username: 'a' } } } });
     expect([instagramEmbedMedia(blocked), instagramEmbedMedia('<html>login</html>'), instagramEmbedMedia(page({ gql_data: null }))])
-      .toEqual([{ author: 'a', text: '', media: [{ kind: 'image', url: 'https://cdn/cover.jpg' }] }, null, null]);
+      .toEqual([{ author: 'a', profile: 'https://www.instagram.com/a/', text: '', media: [{ kind: 'image', url: 'https://cdn/cover.jpg' }] }, null, null]);
   });
 });
 
@@ -160,6 +162,11 @@ describe('uploadComment', () => {
 
   test('cuts at 6 lines', () => {
     expect(uploadComment({ author: 'a', text: '1\n2\n3\n4\n5\n6\n7\n8' })).toBe('*@a*\n> 1\n> 2\n> 3\n> 4\n> 5\n> 6…');
+  });
+
+  test("the handle links to the author's profile when known", () => {
+    expect(uploadComment({ author: 'eleanalittle', profile: 'https://www.instagram.com/eleanalittle/', text: 'Turn calming bumps' }))
+      .toBe('*<https://www.instagram.com/eleanalittle/|@eleanalittle>*\n> Turn calming bumps');
   });
 
   test('just the quote without an author; just the author without text', () => {
