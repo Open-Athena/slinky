@@ -5,6 +5,7 @@ import { clients } from '../src/clients';
 import type { Card, PendingAction } from '../src/command';
 import type { Env } from '../src/env';
 import { execute, handleEvent, strip } from '../src/handlers';
+import { buildNudge } from '../src/nudge';
 
 const env: Env = {
   SLACK_SIGNING_SECRET: 'secret',
@@ -62,6 +63,13 @@ describe('execute (move)', () => {
       { ...repost, body: { channel: 'C0DEST', text: 'hi', blocks, thread_ts: '1.000001' } },
       del,
     ]);
+  });
+
+  it('names a deactivated author, falling back to their handle', async () => {
+    const gone = ok({ user: { name: 'ann', deleted: true, profile: { image_72: 'https://a/72.png' } } });
+    const { c, calls } = slack({ 'users.info': gone, 'chat.postMessage': ok({ ts: '3.000003' }), 'chat.delete': ok() });
+    expect(await execute(action, c)).toEqual({ ok: true });
+    expect(calls()).toEqual([lookup, { ...repost, body: { ...repost.body, username: 'ann' } }, del]);
   });
 
   it("doesn't delete when the re-post fails", async () => {
@@ -168,6 +176,33 @@ describe('handleEvent (passive)', () => {
     const { c, calls } = slack({});
     await handleEvent({ ...msg('U0ANN', tracked), bot_id: 'B0' }, env, c);
     await handleEvent({ ...msg('U0ANN', tracked), subtype: 'message_changed' }, env, c);
+    expect(calls()).toEqual([]);
+  });
+});
+
+describe('nudge', () => {
+  it("DMs the reacted message's author a how-to linking back to it", async () => {
+    const e = { ...env, NUDGE_EMOJI: 'thread' };
+    const permalink = 'https://hccs.slack.com/archives/C0CH/p7000007';
+    const { c, calls } = slack({
+      'chat.getPermalink': ok({ permalink }),
+      'conversations.open': ok({ channel: { id: 'D0ANN' } }),
+      'chat.postMessage': ok({ ts: '9.000009' }),
+    }, e);
+    const reaction = { type: 'reaction_added', user: 'U0OWNER', reaction: 'thread', item: { type: 'message', channel: 'C0CH', ts: '7.000007' }, item_user: 'U0ANN' };
+    await handleEvent(reaction, e, c);
+    const { text, blocks } = buildNudge({ authorId: 'U0ANN', body: undefined, permalink, imageUrls: [] });
+    expect(calls()).toEqual([
+      { as: 'bot', http: 'GET', method: 'chat.getPermalink', body: { channel: 'C0CH', message_ts: '7.000007' } },
+      { as: 'bot', http: 'POST', method: 'conversations.open', body: { users: 'U0ANN' } },
+      { as: 'bot', http: 'POST', method: 'chat.postMessage', body: { channel: 'D0ANN', text, blocks, unfurl_links: false, unfurl_media: false } },
+    ]);
+  });
+
+  it("ignores the trigger emoji from someone who isn't a nudger", async () => {
+    const e = { ...env, NUDGE_EMOJI: 'thread' };
+    const { c, calls } = slack({}, e);
+    await handleEvent({ type: 'reaction_added', user: 'U0ANN', reaction: 'thread', item: { type: 'message', channel: 'C0CH', ts: '7.000007' }, item_user: 'U0BOB' }, e, c);
     expect(calls()).toEqual([]);
   });
 });

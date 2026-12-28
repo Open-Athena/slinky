@@ -128,3 +128,4 @@ Work against the pinned dist SHA; `@open-athena/thrds@^0.2.0` on npm comes only 
   - The handlers moved from `index.ts` to `src/handlers.ts` (so tests can import them), with `Env` in `src/env.ts` and `clients` / `attempt` / `logged` in `src/clients.ts`. `index.ts` is the entry point only.
   - Best-effort calls (sanitize edit/reply, enrich, status DMs, `views.open`) now log failures via `logged`, rather than dropping them silently.
   - `vitest.config.ts` limits tests to `test/`.
+- **Step 3** — done. `senderFor(author, {imageSize: '72', includeDeleted: true})` keeps today's 72px photo and still names deactivated authors (the plan above expected them to lose their name); it now falls back to the handle when there's no display or real name. `openView` uses `{retries: 0, timeoutMs: 2500}` to fit the 3 s trigger. Glue tests cover a deactivated author and the nudge DM.

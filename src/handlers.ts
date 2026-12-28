@@ -209,27 +209,24 @@ export async function execute(action: PendingAction, c: Clients): Promise<Outcom
   const { bot, user } = c;
   if (!bot) return { ok: false, error: 'move needs SLACK_BOT_TOKEN (customized sender)' };
 
-  // Author identity for the customized sender (best-effort; falls back to a plain re-post).
-  let username: string | undefined;
-  let iconUrl: string | undefined;
-  if (action.authorId) {
-    const info = await attempt(() => bot.api('users.info', { user: action.authorId }));
-    const profile = info.ok ? (info.value.user as { profile?: Record<string, string> } | undefined)?.profile : undefined;
-    username = profile?.display_name || profile?.real_name || undefined;
-    iconUrl = profile?.image_72 || profile?.image_192 || undefined;
-  }
+  // Author identity for the customized sender: their display name (or real name, or handle)
+  // and 72px photo, deactivated users included. Best-effort: a failed lookup re-posts plainly.
+  const found = action.authorId
+    ? await attempt(() => bot.senderFor(action.authorId, { imageSize: '72', includeDeleted: true }))
+    : null;
+  const sender = found?.ok ? found.value : null;
 
   // `unfurl: {}` sends no unfurl flags: Slack's defaults, as for the original.
   const posted = await attempt(() => bot.in(action.target.channel).post({
     text: action.text,
     ...(action.blocks ? { blocks: action.blocks } : {}),
-    ...(username ? { username } : {}),
-    ...(iconUrl ? { iconUrl } : {}),
+    ...sender,
     unfurl: {},
   }, action.target.thread_ts));
   if (!posted.ok) return { ok: false, error: `re-post failed: ${posted.error}` };
 
-  const del = await attempt(() => user.api('chat.delete', { channel: action.source.channel, ts: action.source.ts }));
+  // `orphansOk`: the toolkit's replies check needs a history scope, which the user token lacks.
+  const del = await attempt(() => user.in(action.source.channel).delete(action.source.ts, { orphansOk: true }));
   if (!del.ok) return { ok: false, error: `re-posted, but couldn't delete original: ${del.error}` };
   return { ok: true };
 }
@@ -322,7 +319,8 @@ export async function handleInteraction(p: Interaction, env: Env, c: Clients, ct
 
 async function openModal(triggerId: string, view: Record<string, unknown>, c: Clients): Promise<void> {
   if (!c.bot) return;
-  await logged('views.open', c.bot.api('views.open', { trigger_id: triggerId, view }));
+  // The trigger expires 3 s after the click, so no retries and a short timeout.
+  await logged('views.open', c.bot.openView(triggerId, view, { retries: 0, timeoutMs: 2_500 }));
 }
 
 // Reply privately to the shortcut's user, in the conversation it was used in.
@@ -342,8 +340,8 @@ async function handleNudge(event: SlackEvent, env: Env, c: Clients): Promise<voi
   const { channel, ts } = event.item!;
   let permalink: string | undefined;
   if (channel && ts) {
-    const link = await attempt(() => bot.api('chat.getPermalink', { channel, message_ts: ts }));
-    if (link.ok && typeof link.value.permalink === 'string') permalink = link.value.permalink;
+    const link = await attempt(() => bot.in(channel).permalink(ts));
+    if (link.ok) permalink = link.value;
   }
   const imageUrls = (env.NUDGE_IMAGE_URLS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   const { text, blocks } = buildNudge({ authorId: author, body: env.NUDGE_TEXT, permalink, imageUrls });
@@ -360,8 +358,7 @@ async function dm(channel: string, text: string, c: Clients): Promise<void> {
 async function dmUser(userId: string, msg: { text: string; blocks?: unknown[] }, c: Clients): Promise<void> {
   const { bot } = c;
   if (!bot) return;
-  const opened = await attempt(() => bot.api('conversations.open', { users: userId }));
-  const channel = opened.ok ? (opened.value.channel as { id?: string } | undefined)?.id : undefined;
-  if (!channel) return;
-  await logged('DM', bot.in(channel).post({ text: msg.text, ...(msg.blocks ? { blocks: msg.blocks } : {}) }));
+  const opened = await attempt(() => bot.openDm(userId));
+  if (!opened.ok) return console.error(`slinky: opening a DM with ${userId} failed: ${opened.error}`);
+  await logged('DM', bot.in(opened.value).post({ text: msg.text, ...(msg.blocks ? { blocks: msg.blocks } : {}) }));
 }
