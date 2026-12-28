@@ -20,8 +20,13 @@ REPLY_PREFIX = "sans tracking: "
 # "true" lets the sanitize reply unfurl its cleaned URL; default suppresses (text, not a card).
 REPLY_UNFURL = "false"
 # Comma-separated hosts to enrich with a better-unfurling mirror link (optional).
-# Leave empty to disable enrichment entirely.
-ENRICH_HOSTS = "instagram.com,x.com,twitter.com,tiktok.com,reddit.com"
+# Leave empty to disable enrichment entirely. (Only X has a live mirror; see src/enrich.ts.)
+ENRICH_HOSTS = "x.com,twitter.com"
+# Upload linked posts' videos into their threads: x.com / twitter.com (X), instagram.com.
+# Empty disables. Needs the bot's files:write scope.
+VIDEO_HOSTS = "x.com,twitter.com,instagram.com"
+# Per-file cap for those uploads, in MB.
+VIDEO_MAX_MB = "25"
 # DM-driven move: preview in the DM and wait for a 👍 before moving.
 # "false" moves immediately (no preview). Default on.
 PREVIEW_BEFORE_SEND = "true"

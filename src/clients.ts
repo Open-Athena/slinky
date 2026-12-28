@@ -10,16 +10,20 @@ export interface Clients {
   user: SlackClient;
   // Reply privately through an interaction's `response_url`.
   say(responseUrl: string, text: string): Promise<void>;
+  // `fetch` for everything that isn't Slack (video sources).
+  web: typeof fetch;
 }
 
 // `retries` / `timeoutMs` keep a rate-limit retry inside a Worker's 30 s `waitUntil` budget.
 // `stamp: false` keeps thrds' sync metadata off slinky's posts, which are all one-offs. Unfurls
-// are suppressed unless a message asks for them. `fetch` is the test seam.
-export function clients(env: Env, options: { fetch?: typeof fetch } = {}): Clients {
-  const base = { retries: 2, timeoutMs: 10_000, stamp: false, ...options };
+// are suppressed unless a message asks for them. `fetch` (Slack) and `web` (the rest) are the
+// test seams.
+export function clients(env: Env, options: { fetch?: typeof fetch; web?: typeof fetch } = {}): Clients {
+  const base = { retries: 2, timeoutMs: 10_000, stamp: false, fetch: options.fetch };
+  const web = options.web ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const user = new SlackClient({ token: env.SLACK_USER_TOKEN, ...base });
   const say = (responseUrl: string, text: string) => respond(responseUrl, text, { fetch: options.fetch });
-  return env.SLACK_BOT_TOKEN ? { bot: new SlackClient({ token: env.SLACK_BOT_TOKEN, ...base }), user, say } : { user, say };
+  return env.SLACK_BOT_TOKEN ? { bot: new SlackClient({ token: env.SLACK_BOT_TOKEN, ...base }), user, say, web } : { user, say, web };
 }
 
 export type Outcome = { ok: true } | { ok: false; error: string };

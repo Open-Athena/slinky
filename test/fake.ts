@@ -32,7 +32,24 @@ export function recording(routes: Record<string, Route>) {
   }) as typeof globalThis.fetch;
   return {
     fetch,
-    calls: () => fake.calls.map(({ http, method, body }, i) => ({ as: AS[tokens[i]] ?? tokens[i], http, method, body })),
+    // A file upload's bytes are shown as text.
+    calls: () => fake.calls.map(({ http, method, body, bytes }, i) => ({
+      as: AS[tokens[i]] ?? tokens[i], http, method, body, ...(bytes ? { bytes: new TextDecoder().decode(bytes) } : {}),
+    })),
     said: () => said,
   };
 }
+
+// A fake for non-Slack fetches (video sources): a response per URL, every request recorded.
+export function fakeWeb(routes: Record<string, () => Response>) {
+  const urls: string[] = [];
+  const fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    urls.push(url);
+    const route = routes[url];
+    if (!route) throw new Error(`unexpected fetch: ${url}`);
+    return route();
+  }) as typeof globalThis.fetch;
+  return { fetch, urls: () => urls };
+}
+

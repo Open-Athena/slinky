@@ -10,8 +10,8 @@ On a channel message (anyone's) that links to an X or Instagram post with video,
 
 - **Size.** Each file is capped at `VIDEO_MAX_MB` (default 25). For X, the variant is chosen by bitrate (`pickFormat`: the highest MP4 at or under 2.5 Mbps, about 720p, else the lowest), since `.url` is the 4K file. The download checks `Content-Length` before reading the body.
 - **Enrich.** A message whose video was uploaded gets no enrich mirror reply as well: the upload's comment already carries the text.
-- **Failures** (no video, login wall, music-blocked reel, too big) are logged and otherwise silent. A plain photo or text post falls through to enrich as before.
-- **Sanitize** still runs on its own, so a tracked Instagram link from someone else gets two replies: the `(sans tracking: …)` note and the video. Merging them is a follow-up.
+- **Failures** (no video, login wall, music-blocked reel, too big) are logged and otherwise silent. A plain photo or text post falls through to enrich as before. Enrich's Instagram, TikTok and Reddit mirrors are dead (ddinstagram doesn't resolve, vxtiktok was shut down after a legal request, rxddit returns 502), so they were dropped and `ENRICH_HOSTS` defaults to X only.
+- **Sanitize**: when a message gets a video, sanitize's `(sans tracking: …)` note goes on a second line of the first upload's comment, rather than in a separate reply. X share links nearly always carry `?s=…&t=…`, so separate replies would double up on most X links. The owner's own messages are still edited in place, as before.
 
 ## Sources (researched 2026-12-28; raw responses in `tmp/video-research/`)
 
@@ -38,5 +38,5 @@ URL shapes: X `x.com|twitter.com|mobile.twitter.com|fixupx.com|fxtwitter.com|vxt
 
 - Does Instagram's embed page answer Cloudflare's IPs? Check with `wrangler tail` on the first live Instagram link.
 - Does an API-uploaded MP4 play inline on desktop and mobile? It should (Slack transcodes uploaded video), but it's unverified.
-- Merge the sanitize note into the video reply when both fire.
+- Does a link in a file comment (the sanitize note's clean URL) unfurl? If it does, suppress it.
 - Instagram photos and carousels (enrich's Instagram mirror is dead, so they currently get nothing), and TikTok.

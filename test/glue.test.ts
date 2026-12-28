@@ -6,12 +6,12 @@ import type { Card, PendingAction } from '../src/command';
 import type { Env } from '../src/env';
 import { execute, handleEvent, strip } from '../src/handlers';
 import { buildNudge } from '../src/nudge';
-import { env, fail, ok, recording } from './fake';
+import { env, fail, fakeWeb, ok, recording } from './fake';
 
 // Clients over a recording Slack.
-function slack(routes: Record<string, Route>, e: Env = env) {
+function slack(routes: Record<string, Route>, e: Env = env, web?: typeof fetch) {
   const { fetch, calls } = recording(routes);
-  return { c: clients(e, { fetch }), calls };
+  return { c: clients(e, { fetch, web }), calls };
 }
 
 describe('execute (move)', () => {
@@ -189,3 +189,66 @@ describe('nudge', () => {
     expect(calls()).toEqual([]);
   });
 });
+
+describe('video replies', () => {
+  const e = { ...env, VIDEO_HOSTS: 'x.com,instagram.com', ENRICH_HOSTS: 'x.com,instagram.com' };
+  const msg = (text: string) => ({ type: 'message', user: 'U0ANN', text, channel: 'C0CH', ts: '7.000007' });
+  const video = (body: string, type = 'video/mp4') => () =>
+    new Response(body, { headers: { 'content-type': type, 'content-length': String(body.length) } });
+  const upload = {
+    'files.getUploadURLExternal': ok({ upload_url: 'https://files.slack.com/upload/v1/abc', file_id: 'F0VID' }),
+    upload_url: { body: 'OK' },
+    'files.completeUploadExternal': ok({ files: [{ id: 'F0VID' }] }),
+  };
+
+  it("uploads an X post's video into the thread, with its text and the sanitize note, instead of separate replies", async () => {
+    const web = fakeWeb({
+      'https://api.fxtwitter.com/2/status/123': () => Response.json({
+        status: { text: 'Liftoff!', author: { screen_name: 'nasa' }, media: { videos: [{ url: 'https://video.twimg.com/4k.mp4', formats: [{ url: 'https://video.twimg.com/720.mp4', bitrate: 2_000_000, container: 'mp4' }] }] } },
+      }),
+      'https://video.twimg.com/720.mp4': video('MP4DATA'),
+    });
+    const { c, calls } = slack(upload, e, web.fetch);
+    await handleEvent(msg('<https://x.com/nasa/status/123?s=20|x.com/nasa/status/123>'), e, c);
+    expect(web.urls()).toEqual(['https://api.fxtwitter.com/2/status/123', 'https://video.twimg.com/720.mp4']);
+    expect(calls()).toEqual([
+      { as: 'bot', http: 'POST', method: 'files.getUploadURLExternal', body: { filename: 'x-123.mp4', length: '7' } },
+      { as: '', http: 'POST', method: 'upload_url', body: {}, bytes: 'MP4DATA' },
+      {
+        as: 'bot', http: 'POST', method: 'files.completeUploadExternal',
+        body: {
+          files: [{ id: 'F0VID', title: '@nasa' }], channel_id: 'C0CH', thread_ts: '7.000007',
+          initial_comment: '*@nasa*: Liftoff!\n(sans tracking: https://x.com/nasa/status/123)',
+        },
+      },
+    ]);
+  });
+
+  it('falls back to the mirror without embed data, and skips what isn\'t a video (then enriches as before)', async () => {
+    const web = fakeWeb({
+      'https://www.instagram.com/p/DgAnElDTnDQ/embed/captioned/': () => new Response('<html>login</html>', { headers: { 'content-type': 'text/html' } }),
+      'https://eeinstagram.com/videos/DgAnElDTnDQ/1': video('JPEG', 'image/jpeg'),
+    });
+    const { c, calls } = slack({ 'chat.postMessage': ok({ ts: '8.000008' }) }, { ...e, ENRICH_HOSTS: 'x.com' }, web.fetch);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await handleEvent(msg('https://www.instagram.com/reel/DgAnElDTnDQ/ and https://x.com/nasa/status/9'), { ...e, VIDEO_HOSTS: 'instagram.com', ENRICH_HOSTS: 'x.com' }, c);
+    errors.mockRestore();
+    expect(web.urls()).toEqual(['https://www.instagram.com/p/DgAnElDTnDQ/embed/captioned/', 'https://eeinstagram.com/videos/DgAnElDTnDQ/1']);
+    expect(calls().map(({ method, body }) => [method, body.text])).toEqual([['chat.postMessage', 'Better preview: https://fixupx.com/nasa/status/9']]);
+  });
+
+  it('skips a video over VIDEO_MAX_MB without reading it', async () => {
+    const big = () => new Response('x', { headers: { 'content-type': 'video/mp4', 'content-length': String(2 * 1024 * 1024) } });
+    const web = fakeWeb({
+      'https://api.fxtwitter.com/2/status/123': () => Response.json({ status: { text: 't', author: { screen_name: 'a' }, media: { videos: [{ url: 'https://video.twimg.com/v.mp4' }] } } }),
+      'https://video.twimg.com/v.mp4': big,
+    });
+    const { c, calls } = slack({}, { ...e, ENRICH_HOSTS: '' }, web.fetch);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await handleEvent(msg('https://x.com/a/status/123'), { ...e, ENRICH_HOSTS: '', VIDEO_MAX_MB: '1' }, c);
+    expect(errors.mock.calls).toEqual([['slinky: skipping https://video.twimg.com/v.mp4: 200 video/mp4 2097152 bytes']]);
+    errors.mockRestore();
+    expect(calls()).toEqual([]);
+  });
+});
+

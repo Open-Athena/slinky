@@ -4,9 +4,12 @@ import { betterPreviewUrl } from '../src/enrich';
 const HOSTS = ['instagram.com', 'x.com', 'twitter.com', 'tiktok.com', 'reddit.com'];
 
 describe('betterPreviewUrl', () => {
-  test('rewrites an Instagram link to the ddinstagram mirror', () => {
-    expect(betterPreviewUrl('look https://www.instagram.com/p/ABC123/', HOSTS))
-      .toBe('https://www.ddinstagram.com/p/ABC123/');
+  test('has no mirror for Instagram, TikTok or Reddit (theirs are gone)', () => {
+    expect([
+      'https://www.instagram.com/p/ABC123/',
+      'https://www.tiktok.com/@a/video/1',
+      'https://www.reddit.com/r/a/comments/b/c/',
+    ].map((u) => betterPreviewUrl(u, HOSTS))).toEqual([null, null, null]);
   });
 
   test('rewrites an x.com link to fixupx (path only, drops query)', () => {
@@ -19,8 +22,8 @@ describe('betterPreviewUrl', () => {
   });
 
   test('respects the allowed-hosts allowlist', () => {
-    // instagram present in text but not in the allowlist → no enrichment.
-    expect(betterPreviewUrl('https://www.instagram.com/p/ABC/', ['x.com'])).toBe(null);
+    // x.com present in text but not in the allowlist → no enrichment.
+    expect(betterPreviewUrl('https://x.com/a/status/1', ['twitter.com'])).toBe(null);
   });
 
   test('only the first matching link is enriched', () => {

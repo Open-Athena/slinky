@@ -29,6 +29,7 @@ oauth_config:
       - commands               # the ⋯-menu message shortcuts (added with manifest.yml)
       - chat:write            # replies, previews, status/nudge DMs
       - chat:write.customize   # re-post a moved message under the author's name/avatar
+      - files:write            # upload linked posts' videos into their threads
       - users:read             # look up that author's display name + avatar
       - reactions:read         # 👍-to-send previews, and the thread-nudge trigger
       - im:write               # open a DM to nudge a message's author

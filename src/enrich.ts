@@ -4,7 +4,9 @@
 // exposes proper OpenGraph — Slack then unfurls *that* into a real preview.
 //
 // These mirror domains drift/rot over time; keep the table easy to edit (or lift
-// it into a `[vars]` / KV entry later). Each entry maps a source host to a builder.
+// it into a `[vars]` / KV entry later). Each entry maps a source host to a builder. As of
+// 2026-12 the Instagram (ddinstagram), TikTok (vxtiktok) and Reddit (rxddit) mirrors are gone;
+// Instagram videos are uploaded instead (video.ts).
 
 interface Mirror {
   test: RegExp; // matched against the URL hostname
@@ -12,10 +14,7 @@ interface Mirror {
 }
 
 const MIRRORS: readonly Mirror[] = [
-  { test: /(^|\.)instagram\.com$/i, build: (u) => `https://www.ddinstagram.com${u.pathname}` },
   { test: /(^|\.)(twitter|x)\.com$/i, build: (u) => `https://fixupx.com${u.pathname}` },
-  { test: /(^|\.)tiktok\.com$/i, build: (u) => `https://www.vxtiktok.com${u.pathname}` },
-  { test: /(^|\.)reddit\.com$/i, build: (u) => `https://rxddit.com${u.pathname}` },
 ];
 
 // If `text` contains a link to a poorly-embedding host (restricted to `allowedHosts`,
