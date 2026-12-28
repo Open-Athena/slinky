@@ -9,7 +9,7 @@ A [Cloudflare Worker] on the [Slack Events API] (+ interactivity) that keeps lin
 - **Move** — re-post such a stray message into the right thread *as the original author* (customized sender) and delete the original.
 - **Strip** — remove the link-preview cards from one of your own messages (all, or the ones you pick) — Slack's mobile app can't.
 
-Move and strip act on an existing message, invoked from its **⋯ menu** (message shortcuts — desktop and mobile) or by **pasting its link into a DM to slinky**. (Forwarding doesn't work: Slack's forward dialog doesn't list app DMs.)
+Move and strip act on an existing message, invoked from its **⋯ menu** (message shortcuts — desktop and mobile) or by **pasting its link into a DM to slinky**. (Forwarding doesn't work: Slack's forward dialog doesn't list app DMs.) The passive behaviors (sanitize, video, enrich) can be run the same ways on demand: the ⋯ menu's **Fetch video / clean link**, or a pasted link to someone else's message.
 
 Everything is idempotent and loop-safe: a clean message produces no edit, and the Worker ignores Slack retries and any message carrying a subtype or `bot_id` (so its own edits/replies/previews never re-fire). Commands are owner-gated.
 
@@ -34,6 +34,12 @@ Slack only plays video inline for a few providers (YouTube, Vimeo, …); an X or
 - Up to 4 videos per message, each at most `VIDEO_MAX_MB`. A message that got a video gets no enrich reply as well. Failures are logged (`wrangler tail`) and otherwise silent.
 
 `VIDEO_HOSTS` enables it per platform (`x.com` / `twitter.com`, `instagram.com`). It needs the bot's `files:write` scope. Design notes and the sources' details are in [`specs/video-replies.md`](specs/video-replies.md).
+
+### On demand: "Fetch video / clean link"
+
+The passive behaviors only see channels slinky is in. To run them on any message, use its ⋯ menu's **Fetch video / clean link**, or paste a link to it into a DM to slinky (a link to one of *your* messages is a strip command instead). Slinky joins the channel first if it's public and slinky isn't in it (`channels:join`), then sanitizes / uploads / enriches as it would have passively, replying in the message's thread. It tells you what it did (an ephemeral note for the shortcut, a DM reply for a pasted link), including why it did nothing. A private channel still needs `/invite @Slinky`.
+
+Joining is permanent: from then on slinky handles that channel's messages passively too. There's no auto-join of every public channel yet; `channels:read` is granted for that.
 
 ### Enrich (passive, channel messages)
 
@@ -155,7 +161,7 @@ The Slack side is built on [`@open-athena/thrds`][thrds]: its `slackHandler` ver
 - Self-edit (sanitize `edit` mode, strip) is user-token-only and only your *own* messages — sanitize's reply mode covers anyone; edits carry Slack's "(edited)" tag.
 - Move requires you to be a workspace **admin** (to delete others' messages) and is lossy — see the note above.
 - You **can't** put an emoji *inside* a Slack link's clickable text: Slack extracts any emoji image (raw pictographic like 🧵/👍, or a variation-selector sequence) out of a `<url|label>` label and renders it adjacent. Only text-presentation Unicode symbols (`↗ ✓ ★ →`) stay in the anchor — and the composer authors those fine, so there's nothing for a bot to add. (An earlier "emoji-in-link" feature was cut once this was confirmed live; see `specs/rejected/`.)
-- Coverage is per-channel (wherever the app is added); there's no workspace-wide feed without membership.
+- Coverage is per-channel (wherever the app is added); there's no workspace-wide feed without membership. On-demand runs join public channels as needed; private ones need an invite.
 
 [Cloudflare Worker]: https://developers.cloudflare.com/workers/
 [Slack Events API]: https://docs.slack.dev/apis/events-api/

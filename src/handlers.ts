@@ -29,6 +29,7 @@ import {
 } from './command';
 import {
   MOVE_SHORTCUT,
+  RUN_SHORTCUT,
   MOVE_VIEW,
   STRIP_SHORTCUT,
   STRIP_VIEW,
@@ -58,6 +59,7 @@ export interface SlackEvent {
   channel?: string;
   channel_type?: string;
   ts?: string;
+  thread_ts?: string;
   blocks?: unknown[];
   attachments?: Card[];
   // message_changed:
@@ -108,37 +110,103 @@ export async function handleEvent(event: SlackEvent, env: Env, c: Clients): Prom
   const { user, text, channel, ts } = event;
   if (!text || !channel || !ts) return;
 
-  // (A) Sanitize tracking params: edit the owner's own message in place, and/or note the clean
-  // URLs in a reply (posted below, after any video upload, which carries the note instead).
+  await processMessage({ ...(user ? { user } : {}), text, channel, ts, thread: event.thread_ts ?? ts }, env, c);
+}
+
+// A channel message for slinky's link handling, passively (its event) or on demand (`runOn`).
+// Replies go into `thread`: the message's own thread, or its parent's for a thread reply.
+export interface Target {
+  user?: string;
+  text: string;
+  channel: string;
+  ts: string;
+  thread: string;
+}
+
+// What `processMessage` did. `posts` counts linked X / Instagram posts, `videos` the uploads;
+// `errors` are failed Slack calls (also logged).
+export interface Processed {
+  edited: boolean;
+  noted: boolean;
+  posts: number;
+  videos: number;
+  enriched: boolean;
+  errors: string[];
+}
+
+// Sanitize, video, enrich, in that order:
+//   (A) sanitize tracking params: edit the owner's own message in place, and/or note the clean
+//       URLs in a reply (posted after any video upload, which carries the note instead);
+//   (B) upload linked posts' videos, the sanitize note in the first one's comment. Their
+//       comments carry the posts' text, so they need no enrich reply as well;
+//   (C) enrich a poorly-embedding link with a mirror-link reply.
+export async function processMessage(m: Target, env: Env, c: Clients): Promise<Processed> {
+  const r: Processed = { edited: false, noted: false, posts: 0, videos: 0, enriched: false, errors: [] };
+  const step = async (what: string, f: () => Promise<unknown>): Promise<boolean> => {
+    const res = await attempt(f);
+    if (res.ok) return true;
+    console.error(`slinky: ${what} failed: ${res.error}`);
+    r.errors.push(`${what}: ${res.error}`);
+    return false;
+  };
+  const { text, channel, ts, thread } = m;
+
   const mode = (env.SANITIZE_MODE || 'both') as SanitizeMode;
   const { text: cleaned, changed } = sanitizeDetailed(text);
   let note: string | null = null;
   if (changed.length > 0) {
-    const isOwner = user === env.OWNER_USER_ID;
+    const isOwner = m.user === env.OWNER_USER_ID;
     if ((mode === 'edit' || mode === 'both') && isOwner) {
-      await logged('sanitize edit', c.user.api('chat.update', { channel, ts, text: cleaned }));
+      r.edited = await step('sanitize edit', () => c.user.api('chat.update', { channel, ts, text: cleaned }));
     }
     const shouldReply = mode === 'reply' || (mode === 'both' && !isOwner);
     if (shouldReply) note = buildSanitizeReply(env.REPLY_PREFIX ?? 'sans tracking: ', changed);
   }
 
-  // (B) Upload linked posts' videos into the thread, the sanitize note in the first one's
-  // comment. Their comments carry the posts' text, so they need no enrich reply as well.
-  const uploaded = await replyWithVideos(text, channel, ts, env, c, note);
-  if (note && uploaded === 0 && c.bot) {
+  await replyWithVideos(m, env, c, note, r, step);
+  const { bot } = c;
+  if (note && r.videos === 0 && bot) {
     const unfurl = env.REPLY_UNFURL === 'true';
-    await logged('sanitize reply', c.bot.in(channel).post({ text: note, unfurl }, ts));
+    r.noted = await step('sanitize reply', () => bot.in(channel).post({ text: note, unfurl }, thread));
   }
-  if (uploaded > 0) return;
+  if (r.videos > 0) return r;
 
-  // (C) Enrich a poorly-embedding link (from anyone) as a threaded bot reply.
-  if (c.bot && env.ENRICH_HOSTS) {
+  if (bot && env.ENRICH_HOSTS) {
     const hosts = env.ENRICH_HOSTS.split(',').map((s) => s.trim()).filter(Boolean);
     const preview = betterPreviewUrl(text, hosts);
     if (preview) {
-      await logged('enrich', c.bot.in(channel).post({ text: `Better preview: ${preview}`, unfurl: { links: true } }, ts));
+      r.enriched = await step('enrich', () => bot.in(channel).post({ text: `Better preview: ${preview}`, unfurl: { links: true } }, thread));
     }
   }
+  return r;
+}
+
+// On demand (the ⋯ "Fetch video / clean link" shortcut, or someone else's message pasted into
+// a DM): `processMessage`, joining the channel first if it's public and slinky isn't in it
+// (private channels need an invite). Returns a status line for the owner.
+export async function runOn(m: Target, env: Env, c: Clients): Promise<string> {
+  const { bot } = c;
+  if (!bot) return '⚠️ needs SLACK_BOT_TOKEN';
+  const join = await attempt(() => bot.api('conversations.join', { channel: m.channel }));
+  const joined = join.ok && join.value.warning !== 'already_in_channel';
+  const r = await processMessage(m, env, c);
+  return runStatus(m.channel, r, joined, join.ok ? undefined : join.error);
+}
+
+export function runStatus(channel: string, r: Processed, joined: boolean, joinError?: string): string {
+  const s = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const lines = [
+    joined ? `👋 joined <#${channel}>` : '',
+    r.edited ? '✏️ removed tracking params from your message' : '',
+    r.videos > 0 ? `🎬 uploaded ${s(r.videos, 'video')}` : '',
+    r.noted ? '🧹 replied with the clean URL' : '',
+    r.enriched ? '🔗 replied with a better-preview link' : '',
+    r.posts > 0 && r.videos === 0 ? `🤷 no video I could get from the linked ${r.posts === 1 ? 'post' : 'posts'}` : '',
+    r.errors.length > 0
+      ? `⚠️ ${r.errors.join('; ')}${joinError ? ` (couldn't join <#${channel}>: ${joinError}; if it's private, \`/invite @Slinky\` there)` : ''}`
+      : '',
+  ].filter(Boolean);
+  return lines.length > 0 ? lines.join('\n') : '🤷 nothing to do: no tracking params, videos, or links to enrich';
 }
 
 // Run a DM command exactly once: when it first becomes runnable — on the DM itself, or on the
@@ -154,6 +222,12 @@ async function handleCommand(msg: SlackEvent, prev: SlackEvent | undefined, env:
   if (prev && commandReady(parseCommand(prev))) return; // already ran on an earlier version
 
   if (cmd.op === 'strip') {
+    const { ref, text, authorId, threadTs } = cmd.source;
+    // Someone else's message: strip can't touch it, so run slinky's link handling on it.
+    if (authorId !== env.OWNER_USER_ID) {
+      const status = await runOn({ user: authorId, text: text ?? '', channel: ref.channel, ts: ref.ts, thread: threadTs ?? ref.ts }, env, c);
+      return dm(dmChannel, status, c);
+    }
     return dm(dmChannel, await strip(cmd.source, cmd.spec, env, c), c);
   }
   await previewOrSend({
@@ -308,6 +382,11 @@ export async function handleInteraction(p: Interaction, env: Env, c: Clients, ct
       await openModal(p.trigger_id, stripModal(previews, meta), c);
       return;
     }
+    if (p.callback_id === RUN_SHORTCUT) {
+      const target = { ...(m.user ? { user: m.user } : {}), text: m.text ?? '', channel: p.channel.id, ts: m.ts, thread: m.thread_ts ?? m.ts };
+      ctx.waitUntil(runOn(target, env, c).then(say));
+      return;
+    }
     if (p.callback_id === MOVE_SHORTCUT) {
       const small = fitsPrivateMetadata(meta) ? meta : { ...meta, blocks: undefined };
       if (!fitsPrivateMetadata(small)) {
@@ -384,18 +463,26 @@ async function dmUser(userId: string, msg: { text: string; blocks?: unknown[] },
 // Video replies (specs/video-replies.md): upload each linked post's videos (up to
 // MAX_VIDEOS per message) into the message's thread, each post's first with its author and
 // text as the comment, and the message's first also with the sanitize `note`, if any.
-// Best-effort: a post whose video can't be had is logged and skipped. Returns how many
-// videos were uploaded.
+// Best-effort: a post whose video can't be had is logged and skipped. Counts posts and
+// uploads into `r`; a failed upload is a `step` error.
 const MAX_VIDEOS = 4;
 const UA = 'Mozilla/5.0 (compatible; slinky/0.1)';
 
-async function replyWithVideos(text: string, channel: string, ts: string, env: Env, c: Clients, note: string | null): Promise<number> {
+async function replyWithVideos(
+  m: Target,
+  env: Env,
+  c: Clients,
+  note: string | null,
+  r: Processed,
+  step: (what: string, f: () => Promise<unknown>) => Promise<boolean>,
+): Promise<void> {
   const { bot } = c;
   const hosts = (env.VIDEO_HOSTS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (!bot || hosts.length === 0) return 0;
+  if (!bot || hosts.length === 0) return;
   const maxBytes = (Number(env.VIDEO_MAX_MB) || 25) * 1024 * 1024;
-  let uploaded = 0;
-  for (const post of videoPosts(text, hosts)) {
+  const posts = videoPosts(m.text, hosts);
+  r.posts = posts.length;
+  for (const post of posts) {
     let found: { name: string; videos: PostVideos } | null;
     try {
       found = await postVideos(post, c);
@@ -406,7 +493,7 @@ async function replyWithVideos(text: string, channel: string, ts: string, env: E
     if (!found) continue;
     const { name, videos } = found;
     for (const [i, url] of videos.videos.entries()) {
-      if (uploaded >= MAX_VIDEOS) return uploaded;
+      if (r.videos >= MAX_VIDEOS) return;
       let bytes: Uint8Array | null;
       try {
         bytes = await download(url, c, maxBytes);
@@ -416,17 +503,15 @@ async function replyWithVideos(text: string, channel: string, ts: string, env: E
       }
       if (!bytes) continue;
       const file = videos.videos.length > 1 ? `${name}-${i + 1}.mp4` : `${name}.mp4`;
-      const comment = [i === 0 ? uploadComment(videos) : '', uploaded === 0 ? note ?? '' : ''].filter(Boolean).join('\n');
-      const done = await attempt(() => bot.upload(file, bytes, {
-        channel, threadTs: ts, processed: false,
+      const comment = [i === 0 ? uploadComment(videos) : '', r.videos === 0 ? note ?? '' : ''].filter(Boolean).join('\n');
+      const done = await step(`uploading ${file}`, () => bot.upload(file, bytes, {
+        channel: m.channel, threadTs: m.thread, processed: false,
         ...(comment ? { initialComment: comment } : {}),
         ...(videos.author ? { title: `@${videos.author}` } : {}),
       }));
-      if (done.ok) uploaded++;
-      else console.error(`slinky: video upload failed: ${done.error}`, file);
+      if (done) r.videos++;
     }
   }
-  return uploaded;
 }
 
 // A post's videos from its source, named for the upload (`x-<id>`, `instagram-<shortcode>`).

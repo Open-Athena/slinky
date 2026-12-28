@@ -1,10 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { SlackApiError } from '@open-athena/thrds';
 import type { Route } from '@open-athena/thrds/testing';
 import { clients } from '../src/clients';
 import type { Card, PendingAction } from '../src/command';
 import type { Env } from '../src/env';
-import { execute, handleEvent, strip } from '../src/handlers';
+import { execute, handleEvent, runOn, strip } from '../src/handlers';
 import { buildNudge } from '../src/nudge';
 import { env, fail, fakeWeb, ok, recording } from './fake';
 
@@ -145,9 +144,7 @@ describe('handleEvent (passive)', () => {
     const { c, calls } = slack({ 'chat.postMessage': [fail('not_in_channel'), ok({ ts: '8.000008' })] }, e);
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await handleEvent(msg('U0ANN', 'https://x.com/nasa/status/123?s=20'), e, c);
-    expect(errors.mock.calls.map(([what, err]) => [what, (err as SlackApiError).code])).toEqual([
-      ['slinky: sanitize reply failed:', 'not_in_channel'],
-    ]);
+    expect(errors.mock.calls).toEqual([['slinky: sanitize reply failed: not_in_channel']]);
     errors.mockRestore();
     expect(calls().map(({ body }) => body.text)).toEqual([
       '(sans tracking: https://x.com/nasa/status/123)',
@@ -249,6 +246,78 @@ describe('video replies', () => {
     expect(errors.mock.calls).toEqual([['slinky: skipping https://video.twimg.com/v.mp4: 200 video/mp4 2097152 bytes']]);
     errors.mockRestore();
     expect(calls()).toEqual([]);
+  });
+});
+
+describe('runOn (the "Fetch video / clean link" shortcut, or a pasted link to someone else\'s message)', () => {
+  const e = { ...env, VIDEO_HOSTS: 'x.com', ENRICH_HOSTS: '' };
+  const fx = (videos: unknown[]) => () => Response.json({ status: { text: 'Liftoff!', author: { screen_name: 'nasa' }, media: { videos } } });
+  const join = { as: 'bot', http: 'POST', method: 'conversations.join', body: { channel: 'C0CH' } };
+  const reply = { user: 'U0ANN', text: 'https://x.com/nasa/status/123', channel: 'C0CH', ts: '7.000009', thread: '7.000007' };
+
+  it("joins a public channel it isn't in, and uploads into the message's thread", async () => {
+    const web = fakeWeb({
+      'https://api.fxtwitter.com/2/status/123': fx([{ url: 'https://video.twimg.com/v.mp4' }]),
+      'https://video.twimg.com/v.mp4': () => new Response('MP4', { headers: { 'content-type': 'video/mp4' } }),
+    });
+    const { c, calls } = slack({
+      'conversations.join': ok({ channel: { id: 'C0CH' } }),
+      'files.getUploadURLExternal': ok({ upload_url: 'https://files.slack.com/upload/v1/abc', file_id: 'F0VID' }),
+      upload_url: { body: 'OK' },
+      'files.completeUploadExternal': ok({ files: [{ id: 'F0VID' }] }),
+    }, e, web.fetch);
+    expect(await runOn(reply, e, c)).toBe('👋 joined <#C0CH>\n🎬 uploaded 1 video');
+    expect(calls().map(({ method, body }) => [method, body.thread_ts])).toEqual([
+      ['conversations.join', undefined],
+      ['files.getUploadURLExternal', undefined],
+      ['upload_url', undefined],
+      ['files.completeUploadExternal', '7.000007'],
+    ]);
+    expect(calls()[0]).toEqual(join);
+  });
+
+  it('says when a linked post has no video, or there was nothing to do', async () => {
+    const web = fakeWeb({ 'https://api.fxtwitter.com/2/status/123': fx([]) });
+    const { c } = slack({ 'conversations.join': ok({ warning: 'already_in_channel' }) }, e, web.fetch);
+    expect([
+      await runOn(reply, e, c),
+      await runOn({ ...reply, text: 'no links here' }, e, c),
+    ]).toEqual([
+      '🤷 no video I could get from the linked post',
+      '🤷 nothing to do: no tracking params, videos, or links to enrich',
+    ]);
+  });
+
+  it("explains a private channel it can't join", async () => {
+    const { c, calls } = slack({
+      'conversations.join': fail('method_not_supported_for_channel_type'),
+      'chat.postMessage': fail('not_in_channel'),
+    }, e);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const status = await runOn({ ...reply, channel: 'C0PRIV', text: 'https://example.com/?utm_source=x' }, e, c);
+    errors.mockRestore();
+    expect(status).toBe("⚠️ sanitize reply: not_in_channel (couldn't join <#C0PRIV>: method_not_supported_for_channel_type; if it's private, `/invite @Slinky` there)");
+    expect(calls().map(({ method, body }) => [method, body.thread_ts])).toEqual([['conversations.join', undefined], ['chat.postMessage', '7.000007']]);
+  });
+});
+
+describe('a DM with a link to someone else\'s message', () => {
+  it("runs slinky's link handling on it (strip only works on the owner's own), replying in its thread", async () => {
+    const link = 'https://hccs.slack.com/archives/C0CH/p7000009?thread_ts=7.000007&cid=C0CH';
+    const dmMsg = {
+      type: 'message', channel_type: 'im', channel: 'D0DM', user: 'U0OWNER', ts: '9.000001', text: `<${link}>`,
+      attachments: [{ is_msg_unfurl: true, channel_id: 'C0CH', ts: '7.000009', author_id: 'U0ANN', text: 'https://example.com/?utm_source=x', from_url: link }],
+    };
+    const { c, calls } = slack({
+      'conversations.join': ok({ warning: 'already_in_channel' }),
+      'chat.postMessage': ok({ ts: '8.000008' }),
+    });
+    await handleEvent(dmMsg, env, c);
+    expect(calls().map(({ method, body }) => [method, body.channel, body.thread_ts ?? null, body.text ?? null])).toEqual([
+      ['conversations.join', 'C0CH', null, null],
+      ['chat.postMessage', 'C0CH', '7.000007', '(sans tracking: https://example.com/)'],
+      ['chat.postMessage', 'D0DM', null, '🧹 replied with the clean URL'],
+    ]);
   });
 });
 

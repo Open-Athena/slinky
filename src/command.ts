@@ -31,6 +31,8 @@ export interface MessageInfo {
   // The original's blocks. A chat.update must re-send them: text alone makes Slack rebuild
   // the blocks from plain text, losing formatting.
   blocks?: unknown[];
+  // A thread reply's parent (from a pasted link's `thread_ts=`); replies about it go there.
+  threadTs?: string;
 }
 
 // A resolved move awaiting execution (immediately, or on a 👍): re-post a stray message into
@@ -198,7 +200,12 @@ export function parseCommand(msg: { text?: string; attachments?: Card[]; blocks?
   const src = refs[0];
   const info = attached.find((m) => sameRef(m.ref, src));
   const authorId = info?.authorId ?? authors.get(`${src.channel}/${src.ts}`);
-  const source: MessageInfo = { ...info, ref: src, ...(authorId ? { authorId } : {}) };
+  const thread = share ? undefined : permalinkThread(links[0])?.thread_ts;
+  const source: MessageInfo = {
+    ...info, ref: src,
+    ...(authorId ? { authorId } : {}),
+    ...(thread && thread !== src.ts ? { threadTs: thread } : {}),
+  };
 
   const targetUrl = share ? links[0] : links[1];
   if (targetUrl) return { op: 'move', source, target: permalinkThread(targetUrl)! };

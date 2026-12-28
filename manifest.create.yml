@@ -27,6 +27,8 @@ oauth_config:
       - chat:write
     bot:
       - commands               # the ⋯-menu message shortcuts (added with manifest.yml)
+      - channels:read          # list public channels (for joining them)
+      - channels:join          # join a public channel to reply there (on demand, for now)
       - chat:write            # replies, previews, status/nudge DMs
       - chat:write.customize   # re-post a moved message under the author's name/avatar
       - files:write            # upload linked posts' videos into their threads

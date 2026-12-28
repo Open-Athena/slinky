@@ -111,6 +111,23 @@ describe('interactions', () => {
     });
   });
 
+  it('runs the fetch-video shortcut in the background, and says what it did', async () => {
+    const msg = { ...message, text: 'https://example.com/?utm_source=x', thread_ts: '4.000004' };
+    // The owner's own message: edited in place, no reply.
+    expect(await run(signed(shortcut('fetch_video', 'U0OWNER', msg), FORM), {
+      'conversations.join': ok({ warning: 'already_in_channel' }),
+      'chat.update': ok(),
+    })).toEqual({
+      status: 200,
+      body: '',
+      calls: [
+        { as: 'bot', http: 'POST', method: 'conversations.join', body: { channel: 'C0CH' } },
+        { as: 'user', http: 'POST', method: 'chat.update', body: { channel: 'C0CH', ts: '5.000005', text: 'https://example.com/' } },
+      ],
+      said: [{ response_type: 'ephemeral', text: '✏️ removed tracking params from your message' }],
+    });
+  });
+
   it('opens the move modal before acking', async () => {
     expect(await run(signed(shortcut('move_to_thread'), FORM), { 'views.open': ok({ view: { id: 'V0' } }) })).toEqual({
       status: 200,

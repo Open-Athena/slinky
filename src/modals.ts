@@ -6,6 +6,7 @@ import { cardUrl, type Card } from './command';
 // Message-shortcut callback ids, as declared in manifest.yml.
 export const STRIP_SHORTCUT = 'strip_previews';
 export const MOVE_SHORTCUT = 'move_to_thread';
+export const RUN_SHORTCUT = 'fetch_video';
 // Modal callback ids.
 export const STRIP_VIEW = 'strip_select';
 export const MOVE_VIEW = 'move_select';

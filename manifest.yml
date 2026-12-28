@@ -31,6 +31,14 @@ features:
       type: message
       callback_id: move_to_thread
       description: Re-post this message into a thread as its author, and delete it here
+    - name: Fetch video / clean link
+      type: message
+      callback_id: fetch_video
+      description: Upload a linked X / Instagram post's video, or clean or enrich its link, in this thread
+    - name: Fetch video / clean link
+      type: message
+      callback_id: fetch_video
+      description: Upload a linked X / Instagram post's video, or clean or enrich its link, in this thread
 
 oauth_config:
   scopes:
@@ -39,6 +47,10 @@ oauth_config:
       - chat:write
     bot:
       - commands               # the ⋯-menu message shortcuts
+      - channels:read          # list public channels (for joining them)
+      - channels:join          # join a public channel to reply there (on demand, for now)
+      - channels:read          # list public channels (for joining them)
+      - channels:join          # join a public channel to reply there (on demand, for now)
       - chat:write            # replies, previews, nudge DMs
       - chat:write.customize   # re-post a moved message under the author's name/avatar
       - files:write            # upload linked posts' videos into their threads
