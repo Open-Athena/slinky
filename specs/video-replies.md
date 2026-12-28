@@ -40,12 +40,12 @@ URL shapes: X `x.com|twitter.com|mobile.twitter.com|fixupx.com|fxtwitter.com|vxt
 ## Limits
 
 - A Worker's `waitUntil` gets 30 s after the ack. Live, a 19 MB reel took about 6 s from the post to the reply. Files near the cap on a slow source might not fit; if that happens, move the job to a Queue consumer (15 min).
+- Live run 2026-12-28 (8 real links, pasted in #slinky-test): 2 reels (4.9, 19.5 MB), carousels of 3 and 4 photos (one reply each), a music-blocked reel's cover, an X video (fxtwitter answered), an X text post and a YouTube post cleaned in place with no reply. The owner-edited YouTube link kept its preview (in the first run, before labels were rebuilt, an edit had lost one).
 - Each file is buffered (128 MB of isolate memory; at most one 25 MB file at a time).
 - The free plan's 10 ms CPU limit: JSON-parsing a ~150 KB embed page and copying a few MB should fit; watch `wrangler tail` for `exceededCpu`.
 
 ## Open
 
 - Does a link in a file comment (the sanitize note's clean URL) unfurl? If it does, suppress it.
-- The owner's edited message lost its YouTube preview in the live test (the edit landed within a second of the post, before Slack's unfurl): check whether that recurs now that labels are rebuilt.
 - A screenshot of the post (e.g. for X text posts, quote posts) would need a headless browser (Cloudflare Browser Rendering); the quote + media covers most of it.
 - TikTok.
