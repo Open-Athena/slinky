@@ -1,0 +1,42 @@
+# STEP 1 — create the app from THIS (bare) manifest: api.slack.com/apps → "From an app
+# manifest" → pick the workspace (start with HCCS) → paste this.
+#
+# It has NO request URLs on purpose: Slack live-verifies the Events request URL the moment
+# you set it (it POSTs the url_verification challenge), so it can't be set before the Worker
+# is deployed. After you deploy, paste the full `manifest.yml` (App Manifest tab, WORKER_URL
+# replaced with your real Worker URL) to add the Events + Interactivity URLs and the ⋯-menu
+# shortcuts — that's when the live verification succeeds. See README "Setup".
+display_information:
+  name: Slinky
+  description: Keeps Slack links clean and previews useful.
+  background_color: "#1b1b1d"
+
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false  # lets you DM slinky (the pasted-link commands)
+  bot_user:
+    display_name: Slinky Bot
+    always_online: true
+
+oauth_config:
+  scopes:
+    # Acts as you: edits your own messages (sanitize, strip); deletes as an admin (move).
+    user:
+      - chat:write
+    bot:
+      - commands               # the ⋯-menu message shortcuts (added with manifest.yml)
+      - chat:write            # replies, previews, status/nudge DMs
+      - chat:write.customize   # re-post a moved message under the author's name/avatar
+      - users:read             # look up that author's display name + avatar
+      - reactions:read         # 👍-to-send previews, and the thread-nudge trigger
+      - im:write               # open a DM to nudge a message's author
+      - channels:history       # read channel messages (sanitize/enrich) — trim types you don't use
+      - groups:history
+      - im:history
+      - mpim:history
+
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false

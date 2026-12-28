@@ -1,0 +1,145 @@
+# slinky
+
+A [Cloudflare Worker] on the [Slack Events API] (+ interactivity) that keeps links clean, previews useful, and threads tidy.
+
+- **Sanitize** — strips tracking / impression params (`utm_*`, `fbclid`, `igshid`, `gclid`, YouTube `si`, X `s`/`t`, …). Either edits *your own* messages in place (`chat.update`, user token) or replies to *anyone's* with the cleaned URL (`(sans tracking: …)`, bot token), per `SANITIZE_MODE`.
+- **Enrich** — replies in-thread with a better-unfurling mirror link for poorly-embedding sites (Instagram → `ddinstagram`, X → `fixupx`, TikTok, Reddit) so Slack shows a real preview.
+- **Nudge** — react a trigger emoji on a reply that landed in-channel instead of in a thread; slinky DMs the author a friendly "reply in a thread" how-to, so the reminder comes from a bot, not personally from an admin.
+- **Move** — re-post such a stray message into the right thread *as the original author* (customized sender) and delete the original.
+- **Strip** — remove the link-preview cards from one of your own messages (all, or the ones you pick) — Slack's mobile app can't.
+
+Move and strip act on an existing message, invoked from its **⋯ menu** (message shortcuts — desktop and mobile) or by **pasting its link into a DM to slinky**. (Forwarding doesn't work: Slack's forward dialog doesn't list app DMs.)
+
+Everything is idempotent and loop-safe: a clean message produces no edit, and the Worker ignores Slack retries and any message carrying a subtype or `bot_id` (so its own edits/replies/previews never re-fire). Commands are owner-gated.
+
+## Behaviors
+
+### Sanitize (passive, channel messages)
+
+`SANITIZE_MODE` picks how a tracking-laden link is handled:
+
+- `edit` — `chat.update` the owner's *own* message in place (user token; carries Slack's "(edited)" tag).
+- `reply` — a threaded `(sans tracking: <clean-url>)` note on *anyone's* message (bot token; no edit tag, additive). This is Ryan's manual habit made first-class.
+- `both` *(default)* — edit the owner's own messages, reply to everyone else's (no redundant double-touch).
+
+The reply suppresses its own unfurl by default (`REPLY_UNFURL=false`) — the point is the clean URL text, not a second preview card. Multiple cleaned URLs in one message are listed comma-separated inside one note.
+
+### Enrich (passive, channel messages)
+
+A link to a host in `ENRICH_HOSTS` gets a threaded bot reply with a mirror URL that unfurls properly. Only the first matching link per message is enriched.
+
+### Nudge (passive, reaction-triggered)
+
+In big/less-savvy workspaces, replies often land in the channel instead of a thread. An authorized *nudger* reacts with `NUDGE_EMOJI` (🧵 = the `thread` shortcode; OA's custom `redthread`) on the stray message, and slinky **DMs the author** a friendly, boilerplate how-to. The `reaction_added` event carries the author (`item_user`), so no history read is needed; the DM links back to the message. The body (`NUDGE_TEXT`, `{author}` interpolated) and screenshot images (`NUDGE_IMAGE_URLS`) are configurable; who may nudge is `NUDGERS` (default: the owner). Leave `NUDGE_EMOJI` empty to disable.
+
+### Move (command)
+
+Turn a stray top-level message into a proper threaded reply. Either:
+
+- **⋯ → Move to thread…** on the stray message, and paste a link to any message in the destination thread into the modal; or
+- **DM slinky** the stray message's link, followed by a link to any message in the destination thread.
+
+(A link to a thread *reply* resolves to its parent via the link's `thread_ts`.) slinky:
+
+1. re-posts the original text into the thread **as its author** — `chat.postMessage` with `username` + `icon_url` set from the author's profile (`chat:write.customize` + `users:read`); Slack still shows a small **APP** badge, but the name/avatar match;
+2. deletes the original with the owner's **admin user token** (`chat.delete`) — bot tokens can only delete their own messages, so this needs you to be a workspace admin, and only fires *after* a successful re-post.
+
+The re-post carries the original's blocks too, so formatting survives.
+
+**Confirmation**: the shortcut's modal *is* the confirmation. For the DM path (default on, `PREVIEW_BEFORE_SEND`), slinky first DMs a preview (the quoted message + what it will do); react **👍** to run, **👎** (or let it expire after `PREVIEW_TTL_SEC`) to cancel. Needs the bot token + a KV namespace + `reactions:read`.
+
+> Move is **lossy by nature** — Slack has no "move" API, so it's delete + re-post. Reactions, files, and any child replies on the original don't come along, and it can't truly recreate the message (the re-post is an attributed copy). Best for plain text-only strays; the preview lets you bail before anything is deleted.
+
+### Strip (command)
+
+Remove link-preview cards from one of **your own** messages. Either:
+
+- **⋯ → Remove link previews** on the message: with one preview it's removed right away; with several, a modal lists them (all pre-checked) to pick from; or
+- **DM slinky** the message's link, optionally with a caption saying which previews to remove:
+
+| caption | removes |
+| --- | --- |
+| *(none)* or `all` | every preview |
+| `2`, `1,3` | previews by position (1-based, top to bottom) |
+| `wikipedia`, or a pasted link | previews whose URL or title contains it |
+
+slinky edits the message with your user token (`chat.update`), so it gets Slack's "(edited)" tag; the links stay in the text, and slinky replies with what it removed. No 👍 gate — it only touches your own message.
+
+The "(edited)" tag is unavoidable (verified live): the client shows it after *any* `chat.update` of a message typed in a Slack client, even one that changes nothing visible (API-posted messages never show it). Slack's own ✕ on a preview avoids the tag by calling the undocumented `chat.deleteAttachment` instead — which rejects app tokens (`not_allowed_token_type` for both the user and bot token); it only takes the client's own session token.
+
+How it works (each point verified live): passing `attachments` replaces the cards, omitting it keeps them, and `[]` clears them for good (no re-unfurl). The update must re-send the message's content: its `blocks` if it has any — Slack then derives the text from them, just as for a message typed in a client — else its text (text alone makes Slack rebuild the blocks from plain text, dropping formatting; an attachments-only update blanks the text). A shortcut's payload carries the whole message; for a pasted link, Slack's unfurl of it carries the original's text + `blocks` — attached asynchronously, via a `message_changed` event, so a DM command runs once when that lands. With the content in hand, a no-op update (same content) *reads* the current cards with only `chat:write`. A card kept by a selective strip is re-submitted, and Slack stores it as a plain attachment (same title/text/image, minus the site icon).
+
+## Setup
+
+Slack live-verifies the Events request URL the moment it's set, so the app and the Worker have to come up in a specific order (create bare → deploy → wire URL):
+
+1. **Create a bare app** from [`manifest.create.yml`](manifest.create.yml) (api.slack.com/apps → "From an app manifest" → pick the workspace). It has no request URL, so nothing needs to be live yet. **Install** it; from *OAuth & Permissions* grab the **Bot** (`xoxb`) and **User** (`xoxp`) tokens, and from *Basic Information* the **Signing Secret**. (The manifest enables *App Home → Messages Tab* with messaging allowed, so you can DM slinky.)
+2. **KV** (only for the move preview flow):
+
+   ```bash
+   wrangler kv namespace create PENDING   # paste the printed id into wrangler.toml
+   ```
+
+3. **Config + secrets + deploy**
+
+   ```bash
+   pnpm install
+   # config in wrangler.toml [vars]: OWNER_USER_ID (your Uxxxx, per-workspace!), SANITIZE_MODE, …
+   wrangler secret put SLACK_SIGNING_SECRET
+   wrangler secret put SLACK_USER_TOKEN
+   wrangler secret put SLACK_BOT_TOKEN     # replies / enrich / previews / nudge + move
+   pnpm run deploy                         # note the printed Worker URL (bare `pnpm deploy` is pnpm's own command)
+   ```
+
+4. **Wire the URL**: on the app's *App Manifest* tab, paste [`manifest.yml`](manifest.yml) with every `WORKER_URL` replaced by your deployed origin (e.g. `slinky.<subdomain>.workers.dev`). Saving it sets the Events + Interactivity request URLs (one Worker endpoint serves both) and adds the ⋯-menu shortcuts; Slack sends the one-time `url_verification` challenge to the now-live Worker, which echoes it. **Reinstall** if prompted (new scopes/events).
+5. **Add the app** to each channel you want covered (Slack only sends events for channels the app is in).
+
+For a second workspace (e.g. OA), repeat with its own app + a `wrangler` env (`wrangler deploy -e oa`) — separate tokens, signing secret, and `OWNER_USER_ID`.
+
+## Config (`wrangler.toml` `[vars]`)
+
+| var | default | meaning |
+| --- | --- | --- |
+| `OWNER_USER_ID` | — | your Slack user id (`Uxxxx`); whose messages self-edit, and who may drive commands |
+| `SANITIZE_MODE` | `both` | `edit` \| `reply` \| `both` |
+| `REPLY_PREFIX` | `sans tracking: ` | prefix inside the sanitize reply's parens |
+| `REPLY_UNFURL` | `false` | `true` lets the sanitize reply unfurl its URL |
+| `ENRICH_HOSTS` | ig/x/twitter/tiktok/reddit | comma-separated hosts to enrich (empty ⇒ off) |
+| `PREVIEW_BEFORE_SEND` | `true` | `false` runs move immediately (no 👍 gate) |
+| `PREVIEW_TTL_SEC` | `3600` | how long a pending move preview waits for a reaction |
+| `NUDGE_EMOJI` | — (off) | reaction shortcode that triggers a thread-nudge DM (e.g. `thread`) |
+| `NUDGERS` | owner | comma-sep user ids allowed to nudge |
+| `NUDGE_TEXT` | built-in | override the nudge DM body (`{author}` interpolated) |
+| `NUDGE_IMAGE_URLS` | — | comma-sep screenshot URLs for the nudge DM |
+
+Secrets (`wrangler secret put …`): `SLACK_SIGNING_SECRET`, `SLACK_USER_TOKEN`, `SLACK_BOT_TOKEN` (optional; required for reply/enrich/preview/nudge/move).
+
+## Why a Worker (not Socket Mode)
+
+Slack delivers events two ways: it POSTs each event to a public URL (**Events API** — serverless-friendly), or your app holds a WebSocket open (**Socket Mode** — needs an always-on process). A Worker wants the former: Slack calls the Worker's URL, it verifies the signature, does the work in `waitUntil`, and returns `200` fast.
+
+## Develop
+
+```bash
+pnpm dev         # wrangler dev on :8931 (secrets via a gitignored .dev.vars)
+pnpm test        # vitest — pure logic, no live Slack round-trip
+pnpm typecheck
+```
+
+The pure logic has exact-equality tests: `src/sanitize.ts` (strip params), `src/enrich.ts` (mirror URLs), `src/command.ts` (parse pasted-link DM commands, pick preview cards), `src/modals.ts` (the shortcut modals), `src/nudge.ts` (build the thread-nudge DM). `src/index.ts` is the thin Worker that verifies, routes, and calls the Slack API (`src/slack.ts`).
+
+## Tuning
+
+- **Tracking params** — `src/sanitize.ts`: a global denylist + `utm_`-style prefixes, plus a per-host table for short names (`si`, `s`, `t`, `ref`) that are only tracking on specific sites — so a legitimate `?s=query` elsewhere survives.
+- **Mirror domains** — `src/enrich.ts`. They rot over time; edit the table (or lift it into `[vars]` / KV).
+- **Nudge copy / screenshots** — `NUDGE_TEXT` / `NUDGE_IMAGE_URLS` vars, or the default body in `src/nudge.ts`.
+
+## Caveats
+
+- Self-edit (sanitize `edit` mode, strip) is user-token-only and only your *own* messages — sanitize's reply mode covers anyone; edits carry Slack's "(edited)" tag.
+- Move requires you to be a workspace **admin** (to delete others' messages) and is lossy — see the note above.
+- You **can't** put an emoji *inside* a Slack link's clickable text: Slack extracts any emoji image (raw pictographic like 🧵/👍, or a variation-selector sequence) out of a `<url|label>` label and renders it adjacent. Only text-presentation Unicode symbols (`↗ ✓ ★ →`) stay in the anchor — and the composer authors those fine, so there's nothing for a bot to add. (An earlier "emoji-in-link" feature was cut once this was confirmed live; see `specs/rejected/`.)
+- Coverage is per-channel (wherever the app is added); there's no workspace-wide feed without membership.
+
+[Cloudflare Worker]: https://developers.cloudflare.com/workers/
+[Slack Events API]: https://docs.slack.dev/apis/events-api/

@@ -1,0 +1,49 @@
+name = "slinky"
+main = "src/index.ts"
+compatibility_date = "2026-09-15"
+
+[dev]
+port = 8931
+
+# Non-secret config.
+[vars]
+# The app owner's Slack user id (Uxxxx, per workspace): whose own messages get edited in
+# place, and who may drive the move/strip commands (shortcuts, DM).
+OWNER_USER_ID = "U02LFPXLKR9"
+# How the passive sanitizer acts: edit | reply | both (default: both).
+#   edit  — chat.update the owner's own message in place (needs SLACK_USER_TOKEN)
+#   reply — threaded `(sans tracking: …)` note on anyone's message (needs SLACK_BOT_TOKEN)
+#   both  — edit owner's own, reply to everyone else's
+SANITIZE_MODE = "both"
+# Prefix for the sanitize reply note, inside the parens. Trailing space intentional.
+REPLY_PREFIX = "sans tracking: "
+# "true" lets the sanitize reply unfurl its cleaned URL; default suppresses (text, not a card).
+REPLY_UNFURL = "false"
+# Comma-separated hosts to enrich with a better-unfurling mirror link (optional).
+# Leave empty to disable enrichment entirely.
+ENRICH_HOSTS = "instagram.com,x.com,twitter.com,tiktok.com,reddit.com"
+# DM-driven move: preview in the DM and wait for a 👍 before moving.
+# "false" moves immediately (no preview). Default on.
+PREVIEW_BEFORE_SEND = "true"
+# How long a pending preview waits for a 👍/👎 before it auto-expires (seconds; KV TTL).
+PREVIEW_TTL_SEC = "3600"
+# Thread-reply nudge: reaction shortcode that triggers a DM to the message's author.
+# 🧵 = "thread" (HCCS); OA uses its custom "redthread". Empty ⇒ nudging disabled.
+NUDGE_EMOJI = ""
+# Comma-sep user ids allowed to trigger nudges. Empty ⇒ just OWNER_USER_ID.
+NUDGERS = ""
+# Optional: override the nudge DM body ({author} is interpolated to a mention).
+NUDGE_TEXT = ""
+# Optional: comma-sep screenshot image URLs to include in the nudge DM (image blocks).
+NUDGE_IMAGE_URLS = ""
+
+# KV for pending move previews (preview message ts → action to run on 👍).
+# Create with: wrangler kv namespace create PENDING  (then paste the id below).
+[[kv_namespaces]]
+binding = "PENDING"
+id = "bf130a64f94044a1be874df074252b45"
+
+# Secrets — set with `wrangler secret put <NAME>` (never in this file):
+#   SLACK_SIGNING_SECRET  — verifies incoming Events API requests
+#   SLACK_USER_TOKEN      — xoxp-… , chat:write ; edits YOUR messages as you, deletes as admin (move)
+#   SLACK_BOT_TOKEN       — xoxb-… ; replies, previews, nudges, move re-posts, shortcut modals

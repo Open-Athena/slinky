@@ -1,0 +1,65 @@
+# STEP 2 — the full slinky config. DON'T create the app from this: its Events request URL is
+# live-verified and can't exist before the Worker is deployed. Instead create from
+# `manifest.create.yml` first, deploy the Worker, then paste THIS on the app's "App Manifest"
+# tab (Edit) with every WORKER_URL replaced by your deployed Worker origin — e.g.
+# https://slinky.<your-subdomain>.workers.dev — no trailing path. Saving it verifies the
+# Events request URL against the live Worker. See README "Setup".
+#
+# Trim what you don't use: reaction_added + reactions:read drive the 👍 preview and the
+# thread-nudge; the *.history scopes only cover the channel types you sanitize/enrich;
+# chat:write.customize + users:read only power the "move" re-post-as-author; commands +
+# interactivity power the ⋯-menu shortcuts.
+display_information:
+  name: Slinky
+  description: Keeps Slack links clean and threads tidy.
+  background_color: "#1b1b1d"
+
+features:
+  app_home:
+    home_tab_enabled: false
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false  # lets you DM slinky (the pasted-link commands)
+  bot_user:
+    display_name: Slinky Bot
+    always_online: true
+  shortcuts:
+    - name: Remove link previews
+      type: message
+      callback_id: strip_previews
+      description: Remove preview cards from your message
+    - name: Move to thread…
+      type: message
+      callback_id: move_to_thread
+      description: Re-post this message into a thread as its author, and delete it here
+
+oauth_config:
+  scopes:
+    # Posts as you; deletes messages as an admin (the "move" original-removal).
+    user:
+      - chat:write
+    bot:
+      - commands               # the ⋯-menu message shortcuts
+      - chat:write            # replies, previews, nudge DMs
+      - chat:write.customize   # re-post a moved message under the author's name/avatar
+      - users:read             # look up that author's display name + avatar
+      - reactions:read         # 👍 preview confirm, and the thread-nudge trigger
+      - im:write               # open a DM to nudge a message's author
+      - channels:history       # read channel messages (sanitize/enrich) — trim types you don't use
+      - groups:history
+      - im:history
+      - mpim:history
+
+settings:
+  event_subscriptions:
+    request_url: https://WORKER_URL/
+    bot_events:
+      - message.channels
+      - message.groups
+      - message.im
+      - message.mpim
+      - reaction_added
+  interactivity:
+    is_enabled: true
+    request_url: https://WORKER_URL/
+  org_deploy_enabled: false
+  socket_mode_enabled: false
