@@ -1,4 +1,4 @@
-// Slack Web API + Events API request-signature verification, Workers-native (Web Crypto).
+// Events API request-signature verification, Workers-native (Web Crypto).
 
 const enc = new TextEncoder();
 
@@ -35,27 +35,4 @@ export async function verifySlackSignature(
   );
   const mac = await crypto.subtle.sign('HMAC', key, enc.encode(`v0:${ts}:${body}`));
   return timingSafeEqual(`v0=${toHex(mac)}`, sig);
-}
-
-export interface SlackResponse {
-  ok: boolean;
-  error?: string;
-  [k: string]: unknown;
-}
-
-// Call a Slack Web API method with a bearer token and JSON body.
-export async function slackApi(
-  method: string,
-  token: string,
-  body: Record<string, unknown>,
-): Promise<SlackResponse> {
-  const res = await fetch(`https://slack.com/api/${method}`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(body),
-  });
-  return (await res.json()) as SlackResponse;
 }

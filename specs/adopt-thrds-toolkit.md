@@ -117,3 +117,14 @@ Gaps above, as resolved in thrds `ts` (`b1a1731`, `a6a190c`). Pin `"github:Open-
 ## While migrating: toolkit gaps go back to thrds
 
 Work against the pinned dist SHA; `@open-athena/thrds@^0.2.0` on npm comes only after every consumer runs on a dist SHA. If the toolkit is missing something or gets something wrong, don't patch `node_modules` or fork its code here. Write `specs/<this-project>-<topic>.md` in the thrds TS worktree (`~/c/thrds/wt/ts/specs/`) with the case and a repro (a `fakeChannel` test is ideal); the thrds session fixes it and pushes a new `ts-dist` SHA to bump to. A small local workaround meanwhile is fine; list it in this spec so it gets removed later.
+
+## Progress
+
+- **Step 0** — baseline committed.
+- **Step 1** — pinned `github:Open-Athena/thrds#9d82618` (`ts-dist` = `0.2.0-dist.627e24b`, 2026-12-28).
+- **Step 2** — done, with these departures from the plan above (the toolkit gaps it worked around are fixed):
+  - One bot client, not `bot` + `botUnfurl`: unfurls are per message (`Msg.unfurl`). `clients(env)` sets `stamp: false` client-wide, so no slinky post carries `thrds` metadata.
+  - The move re-post passes `unfurl: {}`, which sends no unfurl flags: Slack's defaults, as before. The "Unfurls" risk below doesn't apply.
+  - The handlers moved from `index.ts` to `src/handlers.ts` (so tests can import them), with `Env` in `src/env.ts` and `clients` / `attempt` / `logged` in `src/clients.ts`. `index.ts` is the entry point only.
+  - Best-effort calls (sanitize edit/reply, enrich, status DMs, `views.open`) now log failures via `logged`, rather than dropping them silently.
+  - `vitest.config.ts` limits tests to `test/`.

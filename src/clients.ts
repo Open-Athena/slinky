@@ -1,0 +1,42 @@
+// The Slack clients slinky acts through (@open-athena/thrds): the bot (replies, previews, DMs,
+// move re-posts, modals) and the owner's user token (edits as the owner, deletes as an admin).
+
+import { SlackApiError, SlackClient } from '@open-athena/thrds';
+import type { Env } from './env';
+
+export interface Clients {
+  bot?: SlackClient;
+  user: SlackClient;
+}
+
+// `retries` / `timeoutMs` keep a rate-limit retry inside a Worker's 30 s `waitUntil` budget.
+// `stamp: false` keeps thrds' sync metadata off slinky's posts, which are all one-offs. Unfurls
+// are suppressed unless a message asks for them. `fetch` is the test seam.
+export function clients(env: Env, options: { fetch?: typeof fetch } = {}): Clients {
+  const base = { retries: 2, timeoutMs: 10_000, stamp: false, ...options };
+  const user = new SlackClient({ token: env.SLACK_USER_TOKEN, ...base });
+  return env.SLACK_BOT_TOKEN ? { bot: new SlackClient({ token: env.SLACK_BOT_TOKEN, ...base }), user } : { user };
+}
+
+export type Outcome = { ok: true } | { ok: false; error: string };
+export type Attempt<T> = { ok: true; value: T } | { ok: false; error: string };
+
+// Run a Slack call, turning a Slack failure into `{ok: false, error: <Slack's code>}` for the
+// `⚠️ …` status lines. Anything else (a bug) still throws.
+export async function attempt<T>(f: () => Promise<T>): Promise<Attempt<T>> {
+  try {
+    return { ok: true, value: await f() };
+  } catch (e) {
+    if (e instanceof SlackApiError) return { ok: false, error: e.code };
+    throw e;
+  }
+}
+
+// Best-effort calls (passive replies, status DMs): log a failure and carry on.
+export async function logged(what: string, p: Promise<unknown>): Promise<void> {
+  try {
+    await p;
+  } catch (e) {
+    console.error(`slinky: ${what} failed:`, e);
+  }
+}
