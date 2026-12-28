@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Route } from '@open-athena/thrds/testing';
+import { fakeSleep, type Route } from '@open-athena/thrds/testing';
 import { clients } from '../src/clients';
 import type { Card, PendingAction } from '../src/command';
 import type { Env } from '../src/env';
@@ -8,9 +8,11 @@ import { buildNudge } from '../src/nudge';
 import { env, fail, fakeWeb, ok, recording } from './fake';
 
 // Clients over a recording Slack.
+// Retry waits are recorded (`waits`), not slept.
 function slack(routes: Record<string, Route>, e: Env = env, web?: typeof fetch) {
   const { fetch, calls } = recording(routes);
-  return { c: clients(e, { fetch, web }), calls };
+  const { sleep, waits } = fakeSleep();
+  return { c: clients(e, { fetch, web, sleep }), calls, waits };
 }
 
 describe('execute (move)', () => {
@@ -196,24 +198,26 @@ describe('media replies', () => {
   // Each getUploadURLExternal hands out the next file id (F01, F02, …) and its upload URL.
   const uploads = (n: number) => ({
     'files.getUploadURLExternal': Array.from({ length: n }, (_, i) => ok({ upload_url: `${UPLOAD}${i + 1}`, file_id: `F0${i + 1}` })),
+    upload_url: { body: 'OK' },
     'files.completeUploadExternal': ok({ files: [] }),
   });
-  const uploaded = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${UPLOAD}${i + 1}`, () => new Response('OK')]));
   const nasa = () => Response.json({
     status: { text: 'Liftoff!', author: { screen_name: 'nasa' }, media: { videos: [{ url: 'https://video.twimg.com/4k.mp4', formats: [{ url: 'https://video.twimg.com/720.mp4', bitrate: 2_000_000, container: 'mp4' }] }] } },
   });
 
   it("uploads an X post's video into the thread, quoting its text, with the sanitize note instead of a separate reply; ⏳ while working", async () => {
-    const web = fakeWeb({ 'https://api.fxtwitter.com/2/status/123': nasa, 'https://video.twimg.com/720.mp4': file('MP4DATA'), ...uploaded(1) });
+    const web = fakeWeb({ 'https://api.fxtwitter.com/2/status/123': nasa, 'https://video.twimg.com/720.mp4': file('MP4DATA') });
     const ew = { ...e, WORKING_EMOJI: 'hourglass_flowing_sand' };
     const { c, calls } = slack({ 'reactions.add': ok(), 'reactions.remove': ok(), ...uploads(1) }, ew, web.fetch);
     await handleEvent(msg('<https://x.com/nasa/status/123?s=20|x.com/nasa/status/123>'), ew, c);
-    expect(web.urls()).toEqual(['https://api.fxtwitter.com/2/status/123', 'https://video.twimg.com/720.mp4', `${UPLOAD}1`]);
-    expect(web.posted()).toEqual([{ url: `${UPLOAD}1`, body: 'MP4DATA' }]);
+    // The video is fetched to check its type and size, then again as the upload's stream.
+    expect(web.urls()).toEqual(['https://api.fxtwitter.com/2/status/123', 'https://video.twimg.com/720.mp4', 'https://video.twimg.com/720.mp4']);
     const reaction = { channel: 'C0CH', timestamp: '7.000007', name: 'hourglass_flowing_sand' };
     expect(calls()).toEqual([
       { as: 'bot', http: 'POST', method: 'reactions.add', body: reaction },
       { as: 'bot', http: 'POST', method: 'files.getUploadURLExternal', body: { filename: 'x-123.mp4', length: '7' } },
+      // Streamed: sent with its `Content-Length`.
+      { as: 'none', http: 'POST', method: 'upload_url', body: {}, bytes: 'MP4DATA', length: 7 },
       {
         as: 'bot', http: 'POST', method: 'files.completeUploadExternal',
         body: {
@@ -231,15 +235,15 @@ describe('media replies', () => {
       'https://api.fxtwitter.com/2/status/123': blocked,
       'https://api.vxtwitter.com/i/status/123': () => Response.json({ user_screen_name: 'nasa', text: 'Liftoff!', media_extended: [{ type: 'video', url: 'https://video.twimg.com/v.mp4' }] }),
       'https://video.twimg.com/v.mp4': file('MP4'),
-      ...uploaded(1),
     });
     const { c, calls } = slack(uploads(1), e, web.fetch);
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await handleEvent(msg('https://x.com/nasa/status/123'), e, c);
     expect(errors.mock.calls).toEqual([['slinky: fxtwitter 403 for 123: <!DOCTYPE html><title>Attention Required! | Cloudflare</title>']]);
     errors.mockRestore();
-    expect(calls().map(({ method, body }) => [method, body.files ?? body.filename])).toEqual([
+    expect(calls().map(({ method, body, bytes }) => [method, body.files ?? body.filename ?? bytes])).toEqual([
       ['files.getUploadURLExternal', 'x-123.mp4'],
+      ['upload_url', 'MP4'],
       ['files.completeUploadExternal', [{ id: 'F01', title: '@nasa' }]],
     ]);
   });
@@ -257,16 +261,17 @@ describe('media replies', () => {
       'https://cdn/1.jpg': file('JPG1', 'image/jpeg'),
       'https://cdn/2.jpg': file('JPG2', 'image/jpeg'),
       'https://cdn/3.jpg': file('JPG3', 'image/jpeg'),
-      ...uploaded(3),
     });
     const { c, calls } = slack(uploads(3), e, web.fetch);
     expect(await runOn({ text: '<https://www.instagram.com/p/Dgxy5HPjTsw/?img_index=3>', channel: 'C0CH', ts: '7.000007', thread: '7.000007' }, { ...e, ENRICH_HOSTS: '' }, c))
       .toBe('🎬 uploaded 3 photos');
-    expect(web.posted().map(({ body }) => body)).toEqual(['JPG1', 'JPG2', 'JPG3']);
-    expect(calls().filter(({ method }) => method !== 'conversations.join').map(({ method, body }) => [method, body.filename ?? body])).toEqual([
+    expect(calls().filter(({ method }) => method !== 'conversations.join').map(({ method, body, bytes }) => [method, body.filename ?? bytes ?? body])).toEqual([
       ['files.getUploadURLExternal', 'instagram-Dgxy5HPjTsw-1.jpg'],
+      ['upload_url', 'JPG1'],
       ['files.getUploadURLExternal', 'instagram-Dgxy5HPjTsw-2.jpg'],
+      ['upload_url', 'JPG2'],
       ['files.getUploadURLExternal', 'instagram-Dgxy5HPjTsw-3.jpg'],
+      ['upload_url', 'JPG3'],
       ['files.completeUploadExternal', {
         files: [1, 2, 3].map((i) => ({ id: `F0${i}`, title: '@hellgateny' })), channel_id: 'C0CH', thread_ts: '7.000007',
         initial_comment: '*<https://www.instagram.com/hellgateny/|@hellgateny>*\n> Looks like a bike lane is back on the menu.',
@@ -285,6 +290,40 @@ describe('media replies', () => {
     errors.mockRestore();
     expect(web.urls()).toEqual(['https://www.instagram.com/p/DgAnElDTnDQ/embed/captioned/', 'https://eeinstagram.com/videos/DgAnElDTnDQ/1']);
     expect(calls().map(({ method, body }) => [method, body.text])).toEqual([['chat.postMessage', 'Better preview: https://fixupx.com/nasa/status/9']]);
+  });
+
+  // The video checks out, then fails (or changes) when it's fetched again as the upload's stream.
+  const flaky = (again: () => Response) => {
+    let gets = 0;
+    return fakeWeb({
+      'https://api.fxtwitter.com/2/status/123': nasa,
+      'https://video.twimg.com/720.mp4': () => (gets++ === 0 ? file('MP4DATA')() : again()),
+    });
+  };
+
+  it('retries a failed re-fetch like a dropped connection, then shares nothing (logged, with the cause)', async () => {
+    const web = flaky(() => new Response('gone', { status: 404 }));
+    const { c, calls, waits } = slack(uploads(1), e, web.fetch);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await handleEvent(msg('https://x.com/nasa/status/123'), { ...e, ENRICH_HOSTS: '' }, c);
+    expect(errors.mock.calls).toEqual([['slinky: uploading x-123 failed: transport_error (refetching https://video.twimg.com/720.mp4: 404)']]);
+    errors.mockRestore();
+    // The check, then the first attempt and 2 retries.
+    expect(web.urls()).toEqual(['https://api.fxtwitter.com/2/status/123', ...Array(4).fill('https://video.twimg.com/720.mp4')]);
+    expect(waits).toEqual([1000, 2000]);
+    expect(calls().map(({ method }) => method)).toEqual(['files.getUploadURLExternal']);
+  });
+
+  it("shares nothing when the video's size changed between the check and the upload (logged, not retried)", async () => {
+    const web = flaky(() => new Response('MP4DATA+MORE', { headers: { 'content-type': 'video/mp4' } }));
+    const { c, calls, waits } = slack(uploads(1), e, web.fetch);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await handleEvent(msg('https://x.com/nasa/status/123'), { ...e, ENRICH_HOSTS: '' }, c);
+    expect(errors.mock.calls).toEqual([['slinky: uploading x-123 failed: upload: the stream yielded more than 7 bytes']]);
+    errors.mockRestore();
+    expect(waits).toEqual([]);
+    // The POST failed while sending (the fake records none), and nothing was shared.
+    expect(calls().map(({ method }) => method)).toEqual(['files.getUploadURLExternal']);
   });
 
   it('skips a video over MEDIA_MAX_MB without reading it', async () => {
@@ -312,20 +351,25 @@ describe('runOn (the "Fetch video / clean link" shortcut, or a pasted link to so
     const web = fakeWeb({
       'https://api.fxtwitter.com/2/status/123': fx([{ url: 'https://video.twimg.com/v.mp4' }]),
       'https://video.twimg.com/v.mp4': () => new Response('MP4', { headers: { 'content-type': 'video/mp4' } }),
-      'https://files.slack.com/upload/v1/abc': () => new Response('OK'),
     });
     const { c, calls } = slack({
       'conversations.join': ok({ channel: { id: 'C0CH' } }),
       'files.getUploadURLExternal': ok({ upload_url: 'https://files.slack.com/upload/v1/abc', file_id: 'F0VID' }),
+      upload_url: { body: 'OK' },
       'files.completeUploadExternal': ok({ files: [{ id: 'F0VID' }] }),
     }, e, web.fetch);
     expect(await runOn(reply, e, c)).toBe('👋 joined <#C0CH>\n🎬 uploaded 1 video');
     expect(calls().map(({ method, body }) => [method, body.thread_ts])).toEqual([
       ['conversations.join', undefined],
       ['files.getUploadURLExternal', undefined],
+      ['upload_url', undefined],
       ['files.completeUploadExternal', '7.000007'],
     ]);
     expect(calls()[0]).toEqual(join);
+    // Without a `Content-Length` the video is read into memory: fetched once, and its POST
+    // isn't streamed (no `length`).
+    expect(web.urls()).toEqual(['https://api.fxtwitter.com/2/status/123', 'https://video.twimg.com/v.mp4']);
+    expect(calls()[2]).toEqual({ as: 'none', http: 'POST', method: 'upload_url', body: {}, bytes: 'MP4' });
   });
 
   it('says when a linked post has no video, or there was nothing to do', async () => {

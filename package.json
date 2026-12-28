@@ -20,6 +20,6 @@
     "wrangler": "^4.142.0"
   },
   "dependencies": {
-    "@open-athena/thrds": "github:Open-Athena/thrds#a4ea0b2"
+    "@open-athena/thrds": "github:Open-Athena/thrds#38a75c9"
   }
 }

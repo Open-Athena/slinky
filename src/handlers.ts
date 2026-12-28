@@ -1,7 +1,7 @@
 // The Slack glue behind index.ts: one request's handler (`receiver`), and the event and
 // interaction handlers it routes to, acting through `Clients`.
 
-import { decodePrivateMetadata, fitsPrivateMetadata, type SlackClient } from '@open-athena/thrds';
+import { decodePrivateMetadata, fitsPrivateMetadata, type UploadFile, type UploadStream } from '@open-athena/thrds';
 import {
   isMessageAction,
   isViewSubmission,
@@ -471,6 +471,8 @@ async function dmUser(userId: string, msg: { text: string; blocks?: unknown[] },
 // `step` error.
 const MAX_FILES = 4;
 const UA = 'Mozilla/5.0 (compatible; slinky/0.1)';
+// Per request, for the uploads: a streamed file's POST lasts as long as its download.
+const UPLOAD_TIMEOUT_MS = 25_000;
 
 async function replyWithMedia(
   m: Target,
@@ -502,28 +504,26 @@ async function replyWithMedia(
       }
       if (!found || found.post.media.length === 0) continue;
       const { name, post: { author, media } } = found;
-      const files: { id: string; title: string }[] = [];
+      const files: UploadFile[] = [];
       let videos = 0;
       for (const [i, { url }] of media.entries()) {
         if (r.videos + r.images + files.length >= MAX_FILES) break;
-        let got: { bytes: Uint8Array; type: string } | null;
+        let got: { data: Uint8Array | UploadStream; type: string } | null;
         try {
-          got = await download(url, c, maxBytes);
+          got = await fetchMedia(url, c, maxBytes);
         } catch (e) {
           console.error('slinky: download failed:', url, e);
           continue;
         }
         if (!got) continue;
         const file = `${media.length > 1 ? `${name}-${i + 1}` : name}.${extension(got.type)}`;
-        const id = await uploadBytes(bot, c, file, got.bytes);
-        if (!id) continue;
-        files.push({ id, title: author ? `@${author}` : file });
+        files.push({ name: file, data: got.data, ...(author ? { title: `@${author}` } : {}) });
         if (got.type.startsWith('video/')) videos++;
       }
       if (files.length === 0) continue;
       const comment = [uploadComment(found.post), r.videos + r.images === 0 ? note ?? '' : ''].filter(Boolean).join('\n');
-      const done = await step(`uploading ${name}`, () => bot.api('files.completeUploadExternal', {
-        files, channel_id: m.channel, thread_ts: m.thread, ...(comment ? { initial_comment: comment } : {}),
+      const done = await step(`uploading ${name}`, () => bot.with({ timeoutMs: UPLOAD_TIMEOUT_MS }).uploadFiles(files, {
+        channel: m.channel, threadTs: m.thread, ...(comment ? { initialComment: comment } : {}),
       }));
       if (done) {
         r.videos += videos;
@@ -533,17 +533,6 @@ async function replyWithMedia(
   } finally {
     if (reacted) await logged('reactions.remove', bot.api('reactions.remove', reaction));
   }
-}
-
-// Upload a file's bytes (`files.getUploadURLExternal`, then a POST to its URL) without sharing
-// it; `files.completeUploadExternal` shares a post's files together. Its id, or null (logged).
-async function uploadBytes(bot: SlackClient, c: Clients, name: string, bytes: Uint8Array): Promise<string | null> {
-  const target = await attempt(() => bot.api('files.getUploadURLExternal', { filename: name, length: bytes.byteLength }));
-  if (!target.ok) return console.error(`slinky: upload URL for ${name} failed: ${target.error}`), null;
-  const res = await c.web(target.value.upload_url as string, { method: 'POST', body: bytes });
-  await res.body?.cancel();
-  if (!res.ok) return console.error(`slinky: uploading ${name} failed: ${res.status}`), null;
-  return target.value.file_id as string;
 }
 
 const EXTENSIONS: Record<string, string> = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
@@ -590,16 +579,32 @@ async function postMedia(post: VideoPost, c: Clients): Promise<{ name: string; p
   return { name: `instagram-${shortcode}`, post: { author: '', text: '', media: [{ kind: 'video', url: `https://eeinstagram.com/videos/${shortcode}/1` }] } };
 }
 
-// A video's or image's bytes and type, or null if it's neither or is over `maxBytes` (checked
-// against `Content-Length` before reading, and while reading when there's none).
-async function download(url: string, c: Clients, maxBytes: number): Promise<{ bytes: Uint8Array; type: string } | null> {
-  const res = await c.web(url, { headers: { 'user-agent': UA } });
+// A video or image to upload, and its type; null if it's neither, or is over `maxBytes`
+// (logged). With a `Content-Length` it's streamed: this GET only checks the type and size, and
+// each upload attempt fetches it again, so only one download is open at a time (a Worker
+// invocation has 6 connections) and a failed POST can be retried. Without one it's read into
+// memory here, up to `maxBytes`.
+async function fetchMedia(url: string, c: Clients, maxBytes: number): Promise<{ data: Uint8Array | UploadStream; type: string } | null> {
+  const get = () => c.web(url, { headers: { 'user-agent': UA } });
+  const res = await get();
   const type = res.headers.get('content-type') ?? '';
   const declared = Number(res.headers.get('content-length') ?? NaN);
   if (!res.ok || !/^(video|image)\//.test(type) || declared > maxBytes || !res.body) {
     await res.body?.cancel();
     console.error(`slinky: skipping ${url}: ${res.status} ${type} ${declared} bytes`);
     return null;
+  }
+  if (Number.isSafeInteger(declared)) {
+    await res.body.cancel();
+    const stream = async () => {
+      const again = await get();
+      if (!again.ok || !again.body) {
+        await again.body?.cancel();
+        throw new Error(`refetching ${url}: ${again.status}`);
+      }
+      return again.body;
+    };
+    return { data: { stream, length: declared }, type };
   }
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -621,5 +626,5 @@ async function download(url: string, c: Clients, maxBytes: number): Promise<{ by
     bytes.set(chunk, at);
     at += chunk.byteLength;
   }
-  return { bytes, type };
+  return { data: bytes, type };
 }

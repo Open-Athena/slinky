@@ -16,10 +16,13 @@ export interface Clients {
 
 // `retries` / `timeoutMs` keep a rate-limit retry inside a Worker's 30 s `waitUntil` budget.
 // `stamp: false` keeps thrds' sync metadata off slinky's posts, which are all one-offs. Unfurls
-// are suppressed unless a message asks for them. `fetch` (Slack) and `web` (the rest) are the
-// test seams.
-export function clients(env: Env, options: { fetch?: typeof fetch; web?: typeof fetch } = {}): Clients {
-  const base = { retries: 2, timeoutMs: 10_000, stamp: false, fetch: options.fetch };
+// are suppressed unless a message asks for them. `fetch` (Slack), `web` (the rest) and `sleep`
+// (retry waits) are the test seams.
+export function clients(
+  env: Env,
+  options: { fetch?: typeof fetch; web?: typeof fetch; sleep?: (ms: number) => Promise<void> } = {},
+): Clients {
+  const base = { retries: 2, timeoutMs: 10_000, stamp: false, fetch: options.fetch, sleep: options.sleep };
   const web = options.web ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const user = new SlackClient({ token: env.SLACK_USER_TOKEN, ...base });
   const say = (responseUrl: string, text: string) => respond(responseUrl, text, { fetch: options.fetch });
@@ -30,12 +33,16 @@ export type Outcome = { ok: true } | { ok: false; error: string };
 export type Attempt<T> = { ok: true; value: T } | { ok: false; error: string };
 
 // Run a Slack call, turning a Slack failure into `{ok: false, error: <Slack's code>}` for the
-// `⚠️ …` status lines. Anything else (a bug) still throws.
+// `⚠️ …` status lines, with its cause when it has one (a dropped connection, or an upload
+// stream's source failing). An upload whose stream yielded other than its length (the source
+// changed size) is a failure too: matched by name, as thrds' `ts-dist` `38a75c9` types
+// `UploadLengthError` as exported but its JS doesn't export it. Anything else (a bug) still throws.
 export async function attempt<T>(f: () => Promise<T>): Promise<Attempt<T>> {
   try {
     return { ok: true, value: await f() };
   } catch (e) {
-    if (e instanceof SlackApiError) return { ok: false, error: e.code };
+    if (e instanceof SlackApiError) return { ok: false, error: e.cause instanceof Error ? `${e.code} (${e.cause.message})` : e.code };
+    if (e instanceof Error && e.name === 'UploadLengthError') return { ok: false, error: e.message };
     throw e;
   }
 }

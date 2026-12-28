@@ -34,14 +34,15 @@ URL shapes: X `x.com|twitter.com|mobile.twitter.com|fixupx.com|fxtwitter.com|vxt
 ## Code
 
 - `src/video.ts` (pure, exact tests): `videoPosts(text, hosts)` finds post links; `fxMedia(json)`, `vxMedia(json)` and `instagramEmbedMedia(html)` parse the sources into `{author, text, media: {kind, url}[]}`; `pickFormat(formats)`; `uploadComment(post)`.
-- `src/handlers.ts`: `replyWithMedia` fetches each source (`postMedia`, through `Clients.web`, the non-Slack test seam) and, per post, downloads each file under the cap and uploads its bytes unshared (`uploadBytes`: `files.getUploadURLExternal`, then a POST to its URL), one file at a time so only one is in memory; then one `files.completeUploadExternal` shares them all into the thread with the comment. Not thrds' `upload`, which shares one file per call (a carousel would be several replies); not `Msg.files` either, which is a post plus an edit. No `files:read` needed.
+- `src/handlers.ts`: `replyWithMedia` fetches each source (`postMedia`, through `Clients.web`, the non-Slack test seam) and, per post, checks each file (`fetchMedia`: a GET for its type and `Content-Length`, body cancelled), then shares them all with one thrds `uploadFiles` call: one file message in the thread, with the comment (one `files.completeUploadExternal`). A file with a `Content-Length` is an `UploadStream` whose function GETs it again, so it's streamed, not held in memory, only one download is open at a time (a Worker invocation has 6 connections), and thrds can retry a failed POST. One without is read into memory (capped). If any file fails, nothing is shared for that post (logged, with the cause). Not `Msg.files`, which is a post plus an edit. No `files:read` needed.
 - Bot scopes `files:write` and `reactions:write`, in both manifests.
 
 ## Limits
 
 - A Worker's `waitUntil` gets 30 s after the ack. Live, a 19 MB reel took about 6 s from the post to the reply. Files near the cap on a slow source might not fit; if that happens, move the job to a Queue consumer (15 min).
 - Live run 2026-12-28 (8 real links, pasted in #slinky-test): 2 reels (4.9, 19.5 MB), carousels of 3 and 4 photos (one reply each), a music-blocked reel's cover, an X video (fxtwitter answered), an X text post and a YouTube post cleaned in place with no reply. The owner-edited YouTube link kept its preview (in the first run, before labels were rebuilt, an edit had lost one).
-- Each file is buffered (128 MB of isolate memory; at most one 25 MB file at a time).
+- Files with a `Content-Length` (every source seen so far) are streamed, so memory doesn't bound the cap; one without is buffered (128 MB of isolate memory). The upload client's per-request timeout is 25 s (`UPLOAD_TIMEOUT_MS`): a streamed POST lasts as long as its download.
+- A re-fetch that fails is retried like a dropped connection (thrds: 2 retries, 1 s and 2 s waits), even for a 404; harmless, since the same URL answered a moment before.
 - The free plan's 10 ms CPU limit: JSON-parsing a ~150 KB embed page and copying a few MB should fit; watch `wrangler tail` for `exceededCpu`.
 
 ## Open
