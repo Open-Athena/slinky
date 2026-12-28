@@ -1,35 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SlackApiError } from '@open-athena/thrds';
-import { fakeSlack, type Route } from '@open-athena/thrds/testing';
+import type { Route } from '@open-athena/thrds/testing';
 import { clients } from '../src/clients';
 import type { Card, PendingAction } from '../src/command';
 import type { Env } from '../src/env';
 import { execute, handleEvent, strip } from '../src/handlers';
 import { buildNudge } from '../src/nudge';
+import { env, fail, ok, recording } from './fake';
 
-const env: Env = {
-  SLACK_SIGNING_SECRET: 'secret',
-  SLACK_USER_TOKEN: 'xoxp-user',
-  SLACK_BOT_TOKEN: 'xoxb-bot',
-  OWNER_USER_ID: 'U0OWNER',
-};
-
-const AS: Record<string, string> = { 'Bearer xoxp-user': 'user', 'Bearer xoxb-bot': 'bot' };
-
-// A recording Slack: every call as `{as, http, method, body}`, `as` naming the token used.
+// Clients over a recording Slack.
 function slack(routes: Record<string, Route>, e: Env = env) {
-  const fake = fakeSlack(routes);
-  const tokens: string[] = [];
-  const fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-    tokens.push(new Headers(init?.headers).get('authorization') ?? '');
-    return fake.fetch(input, init);
-  }) as typeof globalThis.fetch;
-  const calls = () => fake.calls.map(({ http, method, body }, i) => ({ as: AS[tokens[i]] ?? tokens[i], http, method, body }));
+  const { fetch, calls } = recording(routes);
   return { c: clients(e, { fetch }), calls };
 }
-
-const ok = (body: Record<string, unknown> = {}) => ({ body: { ok: true, ...body } });
-const fail = (error: string) => ({ body: { ok: false, error } });
 
 describe('execute (move)', () => {
   const blocks = [{ type: 'rich_text', elements: [] }];

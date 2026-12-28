@@ -2,11 +2,14 @@
 // move re-posts, modals) and the owner's user token (edits as the owner, deletes as an admin).
 
 import { SlackApiError, SlackClient } from '@open-athena/thrds';
+import { respond } from '@open-athena/thrds/receiver';
 import type { Env } from './env';
 
 export interface Clients {
   bot?: SlackClient;
   user: SlackClient;
+  // Reply privately through an interaction's `response_url`.
+  say(responseUrl: string, text: string): Promise<void>;
 }
 
 // `retries` / `timeoutMs` keep a rate-limit retry inside a Worker's 30 s `waitUntil` budget.
@@ -15,7 +18,8 @@ export interface Clients {
 export function clients(env: Env, options: { fetch?: typeof fetch } = {}): Clients {
   const base = { retries: 2, timeoutMs: 10_000, stamp: false, ...options };
   const user = new SlackClient({ token: env.SLACK_USER_TOKEN, ...base });
-  return env.SLACK_BOT_TOKEN ? { bot: new SlackClient({ token: env.SLACK_BOT_TOKEN, ...base }), user } : { user };
+  const say = (responseUrl: string, text: string) => respond(responseUrl, text, { fetch: options.fetch });
+  return env.SLACK_BOT_TOKEN ? { bot: new SlackClient({ token: env.SLACK_BOT_TOKEN, ...base }), user, say } : { user, say };
 }
 
 export type Outcome = { ok: true } | { ok: false; error: string };

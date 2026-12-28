@@ -1,0 +1,38 @@
+// A recording Slack for glue and receiver tests: Web API calls go to thrds' `fakeSlack` and
+// are listed as `{as, http, method, body}` (`as` names the token: `user` / `bot`); posts to an
+// interaction's `response_url` are listed separately.
+import { fakeSlack, type Route } from '@open-athena/thrds/testing';
+import type { Env } from '../src/env';
+
+export const env: Env = {
+  SLACK_SIGNING_SECRET: 'secret',
+  SLACK_USER_TOKEN: 'xoxp-user',
+  SLACK_BOT_TOKEN: 'xoxb-bot',
+  OWNER_USER_ID: 'U0OWNER',
+};
+
+export const RESPONSE_URL = 'https://hooks.slack.com/actions/T0/1/abc';
+
+const AS: Record<string, string> = { 'Bearer xoxp-user': 'user', 'Bearer xoxb-bot': 'bot' };
+
+export const ok = (body: Record<string, unknown> = {}) => ({ body: { ok: true, ...body } });
+export const fail = (error: string) => ({ body: { ok: false, error } });
+
+export function recording(routes: Record<string, Route>) {
+  const fake = fakeSlack(routes);
+  const tokens: string[] = [];
+  const said: unknown[] = [];
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input) === RESPONSE_URL) {
+      said.push(JSON.parse(String(init?.body)));
+      return new Response('ok');
+    }
+    tokens.push(new Headers(init?.headers).get('authorization') ?? '');
+    return fake.fetch(input, init);
+  }) as typeof globalThis.fetch;
+  return {
+    fetch,
+    calls: () => fake.calls.map(({ http, method, body }, i) => ({ as: AS[tokens[i]] ?? tokens[i], http, method, body })),
+    said: () => said,
+  };
+}

@@ -1,5 +1,17 @@
-// The Slack glue behind index.ts: event and interaction handlers, acting through `Clients`.
+// The Slack glue behind index.ts: one request's handler (`receiver`), and the event and
+// interaction handlers it routes to, acting through `Clients`.
 
+import { decodePrivateMetadata, fitsPrivateMetadata } from '@open-athena/thrds';
+import {
+  isMessageAction,
+  isViewSubmission,
+  slackHandler,
+  viewErrors,
+  viewValues,
+  type HandlerContext,
+  type HandlerReply,
+  type Interaction,
+} from '@open-athena/thrds/receiver';
 import { sanitizeDetailed, buildSanitizeReply } from './sanitize';
 import { betterPreviewUrl } from './enrich';
 import {
@@ -16,7 +28,6 @@ import {
   type StripSpec,
 } from './command';
 import {
-  META_MAX,
   MOVE_SHORTCUT,
   MOVE_VIEW,
   STRIP_SHORTCUT,
@@ -26,7 +37,7 @@ import {
   type ModalMeta,
 } from './modals';
 import { buildNudge, nudgers } from './nudge';
-import { attempt, logged, type Clients, type Outcome } from './clients';
+import { attempt, clients, logged, type Clients, type Outcome } from './clients';
 import type { Env, SanitizeMode } from './env';
 
 export interface SlackEvent {
@@ -47,6 +58,24 @@ export interface SlackEvent {
   reaction?: string;
   item?: { type?: string; channel?: string; ts?: string };
   item_user?: string; // author of the message that was reacted to
+}
+
+// Handle one Slack request (events and interactivity share the URL). `slackHandler` verifies
+// the signature, answers `url_verification`, drops Slack's event retries, acks events and runs
+// them via `waitUntil`. `fetch` and `nowS` are test seams.
+export function receiver(
+  env: Env,
+  waitUntil: (p: Promise<unknown>) => void,
+  options: { fetch?: typeof fetch; nowS?: () => number } = {},
+): (req: Request) => Promise<Response> {
+  const c = clients(env, { fetch: options.fetch });
+  return slackHandler({
+    signingSecret: env.SLACK_SIGNING_SECRET,
+    waitUntil,
+    ...(options.nowS ? { nowS: options.nowS } : {}),
+    onEvent: ({ event }) => handleEvent(event as SlackEvent, env, c),
+    onInteraction: (p, ctx) => handleInteraction(p, env, c, ctx),
+  });
 }
 
 export async function handleEvent(event: SlackEvent, env: Env, c: Clients): Promise<void> {
@@ -236,100 +265,75 @@ function describeTarget(action: PendingAction): string {
   return `re-post as ${who} into the thread in <#${action.target.channel}> and delete the original`;
 }
 
-// Message shortcuts (⋯ menu on a message) and the modals they open.
-export interface Interaction {
-  type: string;
-  callback_id?: string;
-  trigger_id?: string;
-  response_url?: string;
-  user?: { id: string };
-  channel?: { id: string };
-  message?: { ts: string; user?: string; text?: string; blocks?: unknown[]; attachments?: Card[] };
-  view?: {
-    callback_id?: string;
-    private_metadata?: string;
-    state?: { values: Record<string, Record<string, { selected_options?: { value: string }[]; value?: string }>> };
-  };
-}
-
-export async function handleInteraction(p: Interaction, env: Env, c: Clients, ctx: ExecutionContext): Promise<Response> {
-  const ok = new Response('', { status: 200 });
+// Message shortcuts (⋯ menu on a message) and the modals they open. Replies inline: a plain
+// ack, a modal's field errors, or (after an awaited `views.open`) an ack within Slack's 3 s.
+export async function handleInteraction(p: Interaction, env: Env, c: Clients, ctx: HandlerContext): Promise<HandlerReply> {
   if (p.user?.id !== env.OWNER_USER_ID) {
-    if (p.response_url) ctx.waitUntil(ephemeral(p.response_url, '⚠️ slinky only takes commands from its owner'));
-    return ok;
+    if (p.response_url) ctx.waitUntil(c.say(p.response_url, '⚠️ slinky only takes commands from its owner'));
+    return;
   }
 
-  if (p.type === 'message_action' && p.message && p.channel) {
+  if (isMessageAction(p)) {
     const m = p.message;
+    const cards = m.attachments as Card[] | undefined;
     const meta: ModalMeta = {
       ref: { channel: p.channel.id, ts: m.ts },
       ...(m.user ? { authorId: m.user } : {}),
       text: m.text ?? '',
       ...(m.blocks ? { blocks: m.blocks } : {}),
     };
-    const say = (text: string) => (p.response_url ? ephemeral(p.response_url, text) : Promise.resolve());
+    const say = (text: string) => c.say(p.response_url, text);
 
     if (p.callback_id === STRIP_SHORTCUT) {
-      const previews = previewCards(m.attachments);
+      const previews = previewCards(cards);
       // One preview (or a message too big to carry into a modal): remove all, no questions.
-      if (previews.length <= 1 || JSON.stringify(meta).length > META_MAX) {
-        ctx.waitUntil(strip({ ...meta, cards: m.attachments ?? [] }, { all: true }, env, c).then(say));
-        return ok;
+      if (previews.length <= 1 || !fitsPrivateMetadata(meta)) {
+        ctx.waitUntil(strip({ ...meta, cards: cards ?? [] }, { all: true }, env, c).then(say));
+        return;
       }
-      await openModal(p.trigger_id!, stripModal(previews, meta), c);
-      return ok;
+      await openModal(p.trigger_id, stripModal(previews, meta), c);
+      return;
     }
     if (p.callback_id === MOVE_SHORTCUT) {
-      const small = JSON.stringify(meta).length <= META_MAX ? meta : { ...meta, blocks: undefined };
-      if (JSON.stringify(small).length > META_MAX) {
+      const small = fitsPrivateMetadata(meta) ? meta : { ...meta, blocks: undefined };
+      if (!fitsPrivateMetadata(small)) {
         ctx.waitUntil(say('⚠️ that message is too long to move with the shortcut — paste its link into a DM to slinky instead'));
-        return ok;
+        return;
       }
-      await openModal(p.trigger_id!, moveModal(small), c);
-      return ok;
+      await openModal(p.trigger_id, moveModal(small), c);
     }
-    return ok;
+    return;
   }
 
-  if (p.type === 'view_submission' && p.view) {
-    const meta = JSON.parse(p.view.private_metadata ?? '{}') as ModalMeta;
-    const values = p.view.state?.values ?? {};
+  if (isViewSubmission(p)) {
+    const meta = decodePrivateMetadata<ModalMeta>(p.view.private_metadata);
+    if (!meta) return;
+    const { pick, link } = viewValues<{ pick?: string[] | null; link?: string | null }>(p);
     const owner = env.OWNER_USER_ID;
 
     if (p.view.callback_id === STRIP_VIEW) {
-      const chosen = (values.cards?.pick?.selected_options ?? []).map((o) => Number(o.value));
-      if (chosen.length === 0) return Response.json({ response_action: 'errors', errors: { cards: 'pick at least one preview' } });
+      const chosen = (pick ?? []).map(Number);
+      if (chosen.length === 0) return viewErrors({ cards: 'pick at least one preview' });
       ctx.waitUntil(strip(meta, { all: false, indices: chosen, terms: [] }, env, c).then((t) => dmUser(owner, { text: t }, c)));
-      return ok;
+      return;
     }
     if (p.view.callback_id === MOVE_VIEW) {
-      const url = textPermalinks(values.dest?.link?.value ?? '')[0];
+      const url = textPermalinks(link ?? '')[0];
       const target = url ? permalinkThread(url) : null;
-      if (!target) return Response.json({ response_action: 'errors', errors: { dest: 'paste a link to a message in the destination thread' } });
+      if (!target) return viewErrors({ dest: 'paste a link to a message in the destination thread' });
       const action: PendingAction = {
         op: 'move', source: meta.ref, target, authorId: meta.authorId ?? '', text: meta.text,
         ...(meta.blocks ? { blocks: meta.blocks } : {}),
       };
       ctx.waitUntil(execute(action, c).then((r) => dmUser(owner, { text: r.ok ? '✅ moved' : `⚠️ ${r.error}` }, c)));
-      return ok;
     }
   }
-  return ok;
 }
 
 async function openModal(triggerId: string, view: Record<string, unknown>, c: Clients): Promise<void> {
   if (!c.bot) return;
   // The trigger expires 3 s after the click, so no retries and a short timeout.
   await logged('views.open', c.bot.openView(triggerId, view, { retries: 0, timeoutMs: 2_500 }));
-}
-
-// Reply privately to the shortcut's user, in the conversation it was used in.
-async function ephemeral(responseUrl: string, text: string): Promise<void> {
-  await fetch(responseUrl, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ response_type: 'ephemeral', text }),
-  });
 }
 
 // DM the reacted message's author a friendly thread-reply how-to (as the bot).

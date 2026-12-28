@@ -1,5 +1,6 @@
 // Block Kit modals opened by slinky's message shortcuts (⋯ menu on a message). Pure builders,
-// tested for exact output; index.ts opens them (views.open) and handles their submissions.
+// tested for exact output; handlers.ts opens them (views.open) and handles their submissions.
+import { encodePrivateMetadata } from '@open-athena/thrds';
 import { cardUrl, type Card } from './command';
 
 // Message-shortcut callback ids, as declared in manifest.yml.
@@ -10,14 +11,13 @@ export const STRIP_VIEW = 'strip_select';
 export const MOVE_VIEW = 'move_select';
 
 // What a modal carries from the shortcut to its submission, in `private_metadata` (Slack
-// caps it at 3000 chars).
+// caps it at 3000 chars; callers check `fitsPrivateMetadata` first).
 export interface ModalMeta {
   ref: { channel: string; ts: string };
   authorId?: string;
   text: string;
   blocks?: unknown[];
 }
-export const META_MAX = 3000;
 
 // Checkboxes, one per preview (value = its 1-based index), all pre-checked.
 export function stripModal(previews: readonly Card[], meta: ModalMeta): Record<string, unknown> {
@@ -29,7 +29,7 @@ export function stripModal(previews: readonly Card[], meta: ModalMeta): Record<s
   return {
     type: 'modal',
     callback_id: STRIP_VIEW,
-    private_metadata: JSON.stringify(meta),
+    private_metadata: encodePrivateMetadata(meta),
     title: { type: 'plain_text', text: 'Remove link previews' },
     submit: { type: 'plain_text', text: 'Remove' },
     close: { type: 'plain_text', text: 'Cancel' },
@@ -46,7 +46,7 @@ export function moveModal(meta: ModalMeta): Record<string, unknown> {
   return {
     type: 'modal',
     callback_id: MOVE_VIEW,
-    private_metadata: JSON.stringify(meta),
+    private_metadata: encodePrivateMetadata(meta),
     title: { type: 'plain_text', text: 'Move to thread' },
     submit: { type: 'plain_text', text: 'Move' },
     close: { type: 'plain_text', text: 'Cancel' },
