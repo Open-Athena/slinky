@@ -54,6 +54,18 @@ describe('permalinkToRef', () => {
   test('returns null for a non-permalink URL', () => {
     expect(permalinkToRef('https://example.com/p/ABC')).toBe(null);
   });
+
+  test('ignores prose punctuation after the link', () => {
+    expect([`${WS}/C0ABCD/p1700000000123456.`, `${WS}/C0ABCD/p1700000000123456)`].map(permalinkToRef))
+      .toEqual([{ channel: 'C0ABCD', ts: '1700000000.123456' }, { channel: 'C0ABCD', ts: '1700000000.123456' }]);
+  });
+
+  test('only takes Slack hosts, including Enterprise Grid subdomains', () => {
+    expect([
+      'https://example.com/archives/C0X/p1700000000123456',
+      'https://org.enterprise.slack.com/archives/C0X/p1700000000123456',
+    ].map(permalinkToRef)).toEqual([null, { channel: 'C0X', ts: '1700000000.123456' }]);
+  });
 });
 
 describe('permalinkThread', () => {
@@ -63,6 +75,11 @@ describe('permalinkThread', () => {
 
   test("a thread reply's link points at its parent", () => {
     expect(permalinkThread(`${WS}/C0DEST/p1700000999000777?thread_ts=1700000999.000001&cid=C0DEST`))
+      .toEqual({ channel: 'C0DEST', thread_ts: '1700000999.000001' });
+  });
+
+  test('reads thread_ts from a mrkdwn-escaped query', () => {
+    expect(permalinkThread(`${WS}/C0DEST/p1700000999000777?thread_ts=1700000999.000001&amp;cid=C0DEST`))
       .toEqual({ channel: 'C0DEST', thread_ts: '1700000999.000001' });
   });
 });

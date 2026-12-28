@@ -13,6 +13,8 @@
 //
 // A DM to slinky is a command; a channel message is passive sanitize/enrich/nudge.
 
+import { parsePermalink, permalinksIn, withoutPermalinks } from '@open-athena/thrds';
+
 // A Slack message reference: the channel it lives in and its `ts`.
 export interface MessageRef {
   channel: string;
@@ -43,49 +45,28 @@ export type PendingAction = {
   blocks?: unknown[];               // original blocks, re-posted for formatting fidelity
 };
 
-// Parse a Slack archives permalink → {channel, ts}. Slack's `p<16-digits>` fragment is
-// `<10-digit seconds><6-digit micros>`, which maps back to the `<sec>.<micro>` ts.
-// Returns null if the URL isn't a recognizable message permalink.
+// Parse a Slack message permalink → {channel, ts} (thrds' `parsePermalink`: a slack.com host,
+// tolerant of prose punctuation and mrkdwn `&amp;`). Null if it isn't one.
 export function permalinkToRef(url: string): MessageRef | null {
-  const m = url.match(/\/archives\/([CGD][A-Z0-9]+)\/p(\d{10})(\d{6})\b/);
-  if (!m) return null;
-  return { channel: m[1], ts: `${m[2]}.${m[3]}` };
+  const ref = parsePermalink(url);
+  return ref && { channel: ref.channel, ts: ref.ts };
 }
 
 // The thread a permalink points into: a thread reply's link carries `thread_ts=` (the
 // parent), a top-level message's link is its own thread root.
 export function permalinkThread(url: string): { channel: string; thread_ts: string } | null {
-  const ref = permalinkToRef(url);
-  if (!ref) return null;
-  const parent = url.match(/[?&]thread_ts=(\d+\.\d+)/);
-  return { channel: ref.channel, thread_ts: parent ? parent[1] : ref.ts };
+  const ref = parsePermalink(url);
+  return ref && { channel: ref.channel, thread_ts: ref.threadTs ?? ref.ts };
 }
-
-const URL_RE = /https?:\/\/[^\s<>|]+/g;
 
 // Message permalinks in a DM's text, in order, deduped (Slack sends a pasted link as
 // `<url|url>`, so each appears twice).
 export function textPermalinks(text: string): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const url of text.match(URL_RE) ?? []) {
-    const ref = permalinkToRef(url);
-    if (!ref) continue;
-    const key = `${ref.channel}/${ref.ts}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(url);
-  }
-  return out;
+  return permalinksIn(text).map((p) => p.url);
 }
 
 // The DM's text with message permalinks removed — what's left is the strip caption.
-export function withoutPermalinks(text: string): string {
-  return text
-    .replace(/<([^>|]+)(?:\|[^>]*)?>/g, (m, url: string) => (permalinkToRef(url) ? ' ' : m))
-    .replace(URL_RE, (url) => (permalinkToRef(url) ? ' ' : url))
-    .trim();
-}
+export { withoutPermalinks };
 
 // Which preview cards a **strip** caption removes: all of them (empty caption, or `all`),
 // or those named by 1-based number (`2`, `1,3`) and/or URL/title fragment (`wikipedia`, or a
