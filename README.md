@@ -126,7 +126,9 @@ pnpm test        # vitest — pure logic, no live Slack round-trip
 pnpm typecheck
 ```
 
-The pure logic has exact-equality tests: `src/sanitize.ts` (strip params), `src/enrich.ts` (mirror URLs), `src/command.ts` (parse pasted-link DM commands, pick preview cards), `src/modals.ts` (the shortcut modals), `src/nudge.ts` (build the thread-nudge DM). `src/index.ts` is the thin Worker that verifies, routes, and calls the Slack API (`src/slack.ts`).
+The pure logic has exact-equality tests: `src/sanitize.ts` (strip params), `src/enrich.ts` (mirror URLs), `src/command.ts` (parse pasted-link DM commands, pick preview cards), `src/modals.ts` (the shortcut modals), `src/nudge.ts` (build the thread-nudge DM).
+
+The Slack side is built on [`@open-athena/thrds`][thrds]: its `slackHandler` verifies and routes each request, and its `SlackClient`s (`src/clients.ts`: the bot, and your user token) make the calls. `src/handlers.ts` holds the event and interaction handlers; `src/index.ts` is just the Worker entry point. Those are tested end to end against a recording fake Slack (`test/fake.ts`): `test/glue.test.ts` drives the handlers, `test/receiver.test.ts` sends signed requests, and both assert every Slack call exactly (token, HTTP verb, method, body).
 
 ## Tuning
 
@@ -143,3 +145,4 @@ The pure logic has exact-equality tests: `src/sanitize.ts` (strip params), `src/
 
 [Cloudflare Worker]: https://developers.cloudflare.com/workers/
 [Slack Events API]: https://docs.slack.dev/apis/events-api/
+[thrds]: https://github.com/Open-Athena/thrds
