@@ -124,6 +124,7 @@ Work against the pinned dist SHA; `@open-athena/thrds@^0.2.0` on npm comes only 
 - **Step 1** — pinned `github:Open-Athena/thrds#9d82618` (`ts-dist` = `0.2.0-dist.627e24b`, 2026-12-28).
   - Repinned to `#a4ea0b2` (`0.2.0-dist.1dea235`, 2026-12-28): no API changes for slinky; `react` (an optional peer) is no longer installed.
   - Repinned to `#38a75c9` (`0.2.0-dist.d919465`, 2026-12-28) for `uploadFiles` (several files in one message, streamed), which replaced slinky's own `uploadBytes` + `files.completeUploadExternal`. Its `UploadLengthError` is typed as exported but missing from the JS, so `attempt` matches it by name.
+  - Repinned to `#b200115` (`0.2.0-dist.71d8b39`, 2026-12-28): `UploadLengthError` is exported at runtime (`attempt` uses `instanceof` again), and an upload stream function's own error is rethrown as-is, not retried as a `transport_error`; `fetchMedia`'s re-fetch throws a `SourceError` that `attempt` reports as a failure.
 - **Step 2** — done, with these departures from the plan above (the toolkit gaps it worked around are fixed):
   - One bot client, not `bot` + `botUnfurl`: unfurls are per message (`Msg.unfurl`). `clients(env)` sets `stamp: false` client-wide, so no slinky post carries `thrds` metadata.
   - The move re-post passes `unfurl: {}`, which sends no unfurl flags: Slack's defaults, as before. The "Unfurls" risk below doesn't apply.

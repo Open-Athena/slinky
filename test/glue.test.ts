@@ -301,16 +301,26 @@ describe('media replies', () => {
     });
   };
 
-  it('retries a failed re-fetch like a dropped connection, then shares nothing (logged, with the cause)', async () => {
+  it('shares nothing when the re-fetch fails (logged with the status, not retried)', async () => {
     const web = flaky(() => new Response('gone', { status: 404 }));
     const { c, calls, waits } = slack(uploads(1), e, web.fetch);
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await handleEvent(msg('https://x.com/nasa/status/123'), { ...e, ENRICH_HOSTS: '' }, c);
-    expect(errors.mock.calls).toEqual([['slinky: uploading x-123 failed: transport_error (refetching https://video.twimg.com/720.mp4: 404)']]);
+    expect(errors.mock.calls).toEqual([['slinky: uploading x-123 failed: refetching https://video.twimg.com/720.mp4: 404']]);
     errors.mockRestore();
-    // The check, then the first attempt and 2 retries.
-    expect(web.urls()).toEqual(['https://api.fxtwitter.com/2/status/123', ...Array(4).fill('https://video.twimg.com/720.mp4')]);
-    expect(waits).toEqual([1000, 2000]);
+    expect(web.urls()).toEqual(['https://api.fxtwitter.com/2/status/123', ...Array(2).fill('https://video.twimg.com/720.mp4')]);
+    expect(waits).toEqual([]);
+    expect(calls().map(({ method }) => method)).toEqual(['files.getUploadURLExternal']);
+  });
+
+  it("shares nothing when the re-fetch can't connect (logged with the cause, not retried)", async () => {
+    const web = flaky(() => { throw new TypeError('Network connection lost.'); });
+    const { c, calls, waits } = slack(uploads(1), e, web.fetch);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await handleEvent(msg('https://x.com/nasa/status/123'), { ...e, ENRICH_HOSTS: '' }, c);
+    expect(errors.mock.calls).toEqual([['slinky: uploading x-123 failed: refetching https://video.twimg.com/720.mp4: Network connection lost.']]);
+    errors.mockRestore();
+    expect(waits).toEqual([]);
     expect(calls().map(({ method }) => method)).toEqual(['files.getUploadURLExternal']);
   });
 

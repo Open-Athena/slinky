@@ -48,7 +48,7 @@ import {
   type PostMedia,
   type VideoPost,
 } from './video';
-import { attempt, clients, logged, type Clients, type Outcome } from './clients';
+import { attempt, clients, logged, SourceError, type Clients, type Outcome } from './clients';
 import type { Env, SanitizeMode } from './env';
 
 export interface SlackEvent {
@@ -596,11 +596,14 @@ async function fetchMedia(url: string, c: Clients, maxBytes: number): Promise<{ 
   }
   if (Number.isSafeInteger(declared)) {
     await res.body.cancel();
+    // Its own failures aren't retried (thrds rethrows them): the same URL answered a moment ago.
     const stream = async () => {
-      const again = await get();
+      const again = await get().catch((e: unknown) => {
+        throw new SourceError(`refetching ${url}: ${e instanceof Error ? e.message : e}`, { cause: e });
+      });
       if (!again.ok || !again.body) {
         await again.body?.cancel();
-        throw new Error(`refetching ${url}: ${again.status}`);
+        throw new SourceError(`refetching ${url}: ${again.status}`);
       }
       return again.body;
     };

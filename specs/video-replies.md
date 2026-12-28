@@ -42,7 +42,7 @@ URL shapes: X `x.com|twitter.com|mobile.twitter.com|fixupx.com|fxtwitter.com|vxt
 - A Worker's `waitUntil` gets 30 s after the ack. Live, a 19 MB reel took about 6 s from the post to the reply. Files near the cap on a slow source might not fit; if that happens, move the job to a Queue consumer (15 min).
 - Live run 2026-12-28 (8 real links, pasted in #slinky-test): 2 reels (4.9, 19.5 MB), carousels of 3 and 4 photos (one reply each), a music-blocked reel's cover, an X video (fxtwitter answered), an X text post and a YouTube post cleaned in place with no reply. The owner-edited YouTube link kept its preview (in the first run, before labels were rebuilt, an edit had lost one).
 - Files with a `Content-Length` (every source seen so far) are streamed, so memory doesn't bound the cap; one without is buffered (128 MB of isolate memory). The upload client's per-request timeout is 25 s (`UPLOAD_TIMEOUT_MS`): a streamed POST lasts as long as its download.
-- A re-fetch that fails is retried like a dropped connection (thrds: 2 retries, 1 s and 2 s waits), even for a 404; harmless, since the same URL answered a moment before.
+- A re-fetch that fails (a bad status, or no connection) isn't retried, since the same URL answered a moment before: that post gets no reply, and the log says why (`SourceError`). A connection to Slack that drops mid-upload is still retried by thrds, re-fetching the file each time.
 - The free plan's 10 ms CPU limit: JSON-parsing a ~150 KB embed page and copying a few MB should fit; watch `wrangler tail` for `exceededCpu`.
 
 ## Open

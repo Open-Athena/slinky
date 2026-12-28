@@ -1,7 +1,7 @@
 // The Slack clients slinky acts through (@open-athena/thrds): the bot (replies, previews, DMs,
 // move re-posts, modals) and the owner's user token (edits as the owner, deletes as an admin).
 
-import { SlackApiError, SlackClient } from '@open-athena/thrds';
+import { SlackApiError, SlackClient, UploadLengthError } from '@open-athena/thrds';
 import { respond } from '@open-athena/thrds/receiver';
 import type { Env } from './env';
 
@@ -32,17 +32,22 @@ export function clients(
 export type Outcome = { ok: true } | { ok: false; error: string };
 export type Attempt<T> = { ok: true; value: T } | { ok: false; error: string };
 
-// Run a Slack call, turning a Slack failure into `{ok: false, error: <Slack's code>}` for the
-// `⚠️ …` status lines, with its cause when it has one (a dropped connection, or an upload
-// stream's source failing). An upload whose stream yielded other than its length (the source
-// changed size) is a failure too: matched by name, as thrds' `ts-dist` `38a75c9` types
-// `UploadLengthError` as exported but its JS doesn't export it. Anything else (a bug) still throws.
+// A source outside Slack failing during a Slack call, e.g. an upload stream's re-fetch: a
+// failure of that call, not a bug.
+export class SourceError extends Error {
+  override name = 'SourceError';
+}
+
+// Run a Slack call, turning a failure into `{ok: false, error}` for the `⚠️ …` status lines:
+// Slack's code (with its cause when it has one, e.g. a dropped connection), a `SourceError`, or
+// an upload whose stream yielded other than its length (the source changed size). Anything else
+// (a bug) still throws.
 export async function attempt<T>(f: () => Promise<T>): Promise<Attempt<T>> {
   try {
     return { ok: true, value: await f() };
   } catch (e) {
     if (e instanceof SlackApiError) return { ok: false, error: e.cause instanceof Error ? `${e.code} (${e.cause.message})` : e.code };
-    if (e instanceof Error && e.name === 'UploadLengthError') return { ok: false, error: e.message };
+    if (e instanceof UploadLengthError || e instanceof SourceError) return { ok: false, error: e.message };
     throw e;
   }
 }
