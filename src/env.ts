@@ -9,8 +9,9 @@ export interface Env {
   REPLY_PREFIX?: string;        // var    — sanitize-reply prefix (default: "sans tracking: ")
   REPLY_UNFURL?: string;        // var    — "true" to let the sanitize reply unfurl
   ENRICH_HOSTS?: string;        // var    — comma-separated hosts to enrich
-  VIDEO_HOSTS?: string;         // var    — x.com / twitter.com / instagram.com: upload linked posts' videos
-  VIDEO_MAX_MB?: string;        // var    — per-file cap for video uploads (default 25)
+  MEDIA_HOSTS?: string;         // var    — x.com / twitter.com / instagram.com: upload linked posts' videos (+ Instagram photos)
+  MEDIA_MAX_MB?: string;        // var    — per-file cap for those uploads (default 25)
+  WORKING_EMOJI?: string;       // var    — reaction shown on a message while slinky fetches its media (empty ⇒ none)
   PREVIEW_BEFORE_SEND?: string; // var    — "false" to run a DM move immediately (no 👍 gate)
   PREVIEW_TTL_SEC?: string;     // var    — pending-preview TTL in seconds (default 3600)
   NUDGE_EMOJI?: string;         // var    — reaction shortcode that triggers a thread nudge

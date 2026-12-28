@@ -187,54 +187,107 @@ describe('nudge', () => {
   });
 });
 
-describe('video replies', () => {
-  const e = { ...env, VIDEO_HOSTS: 'x.com,instagram.com', ENRICH_HOSTS: 'x.com,instagram.com' };
+describe('media replies', () => {
+  const e = { ...env, MEDIA_HOSTS: 'x.com,instagram.com', ENRICH_HOSTS: 'x.com,instagram.com' };
   const msg = (text: string) => ({ type: 'message', user: 'U0ANN', text, channel: 'C0CH', ts: '7.000007' });
-  const video = (body: string, type = 'video/mp4') => () =>
+  const file = (body: string, type = 'video/mp4') => () =>
     new Response(body, { headers: { 'content-type': type, 'content-length': String(body.length) } });
-  const upload = {
-    'files.getUploadURLExternal': ok({ upload_url: 'https://files.slack.com/upload/v1/abc', file_id: 'F0VID' }),
-    upload_url: { body: 'OK' },
-    'files.completeUploadExternal': ok({ files: [{ id: 'F0VID' }] }),
-  };
+  const UPLOAD = 'https://files.slack.com/upload/v1/';
+  // Each getUploadURLExternal hands out the next file id (F01, F02, …) and its upload URL.
+  const uploads = (n: number) => ({
+    'files.getUploadURLExternal': Array.from({ length: n }, (_, i) => ok({ upload_url: `${UPLOAD}${i + 1}`, file_id: `F0${i + 1}` })),
+    'files.completeUploadExternal': ok({ files: [] }),
+  });
+  const uploaded = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${UPLOAD}${i + 1}`, () => new Response('OK')]));
+  const nasa = () => Response.json({
+    status: { text: 'Liftoff!', author: { screen_name: 'nasa' }, media: { videos: [{ url: 'https://video.twimg.com/4k.mp4', formats: [{ url: 'https://video.twimg.com/720.mp4', bitrate: 2_000_000, container: 'mp4' }] }] } },
+  });
 
-  it("uploads an X post's video into the thread, with its text and the sanitize note, instead of separate replies", async () => {
-    const web = fakeWeb({
-      'https://api.fxtwitter.com/2/status/123': () => Response.json({
-        status: { text: 'Liftoff!', author: { screen_name: 'nasa' }, media: { videos: [{ url: 'https://video.twimg.com/4k.mp4', formats: [{ url: 'https://video.twimg.com/720.mp4', bitrate: 2_000_000, container: 'mp4' }] }] } },
-      }),
-      'https://video.twimg.com/720.mp4': video('MP4DATA'),
-    });
-    const { c, calls } = slack(upload, e, web.fetch);
-    await handleEvent(msg('<https://x.com/nasa/status/123?s=20|x.com/nasa/status/123>'), e, c);
-    expect(web.urls()).toEqual(['https://api.fxtwitter.com/2/status/123', 'https://video.twimg.com/720.mp4']);
+  it("uploads an X post's video into the thread, quoting its text, with the sanitize note instead of a separate reply; ⏳ while working", async () => {
+    const web = fakeWeb({ 'https://api.fxtwitter.com/2/status/123': nasa, 'https://video.twimg.com/720.mp4': file('MP4DATA'), ...uploaded(1) });
+    const ew = { ...e, WORKING_EMOJI: 'hourglass_flowing_sand' };
+    const { c, calls } = slack({ 'reactions.add': ok(), 'reactions.remove': ok(), ...uploads(1) }, ew, web.fetch);
+    await handleEvent(msg('<https://x.com/nasa/status/123?s=20|x.com/nasa/status/123>'), ew, c);
+    expect(web.urls()).toEqual(['https://api.fxtwitter.com/2/status/123', 'https://video.twimg.com/720.mp4', `${UPLOAD}1`]);
+    expect(web.posted()).toEqual([{ url: `${UPLOAD}1`, body: 'MP4DATA' }]);
+    const reaction = { channel: 'C0CH', timestamp: '7.000007', name: 'hourglass_flowing_sand' };
     expect(calls()).toEqual([
+      { as: 'bot', http: 'POST', method: 'reactions.add', body: reaction },
       { as: 'bot', http: 'POST', method: 'files.getUploadURLExternal', body: { filename: 'x-123.mp4', length: '7' } },
-      { as: '', http: 'POST', method: 'upload_url', body: {}, bytes: 'MP4DATA' },
       {
         as: 'bot', http: 'POST', method: 'files.completeUploadExternal',
         body: {
-          files: [{ id: 'F0VID', title: '@nasa' }], channel_id: 'C0CH', thread_ts: '7.000007',
-          initial_comment: '*@nasa*: Liftoff!\n(sans tracking: https://x.com/nasa/status/123)',
+          files: [{ id: 'F01', title: '@nasa' }], channel_id: 'C0CH', thread_ts: '7.000007',
+          initial_comment: '*@nasa*\n> Liftoff!\n(sans tracking: https://x.com/nasa/status/123)',
         },
       },
+      { as: 'bot', http: 'POST', method: 'reactions.remove', body: reaction },
     ]);
   });
 
-  it('falls back to the mirror without embed data, and skips what isn\'t a video (then enriches as before)', async () => {
+  it('falls back to vxtwitter when fxtwitter refuses', async () => {
+    const blocked = () => new Response('<!DOCTYPE html><title>Attention Required! | Cloudflare</title>', { status: 403, headers: { 'content-type': 'text/html' } });
+    const web = fakeWeb({
+      'https://api.fxtwitter.com/2/status/123': blocked,
+      'https://api.vxtwitter.com/i/status/123': () => Response.json({ user_screen_name: 'nasa', text: 'Liftoff!', media_extended: [{ type: 'video', url: 'https://video.twimg.com/v.mp4' }] }),
+      'https://video.twimg.com/v.mp4': file('MP4'),
+      ...uploaded(1),
+    });
+    const { c, calls } = slack(uploads(1), e, web.fetch);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await handleEvent(msg('https://x.com/nasa/status/123'), e, c);
+    expect(errors.mock.calls).toEqual([['slinky: fxtwitter 403 for 123: <!DOCTYPE html><title>Attention Required! | Cloudflare</title>']]);
+    errors.mockRestore();
+    expect(calls().map(({ method, body }) => [method, body.files ?? body.filename])).toEqual([
+      ['files.getUploadURLExternal', 'x-123.mp4'],
+      ['files.completeUploadExternal', [{ id: 'F01', title: '@nasa' }]],
+    ]);
+  });
+
+  it("uploads an Instagram carousel's photos together, as one reply", async () => {
+    const ctx = {
+      gql_data: { shortcode_media: {
+        owner: { username: 'hellgateny' },
+        edge_media_to_caption: { edges: [{ node: { text: 'Looks like a bike lane is back on the menu.' } }] },
+        edge_sidecar_to_children: { edges: [1, 2, 3].map((i) => ({ node: { is_video: false, display_url: `https://cdn/${i}.jpg` } })) },
+      } },
+    };
+    const web = fakeWeb({
+      'https://www.instagram.com/p/Dgxy5HPjTsw/embed/captioned/': () => new Response(`{"contextJSON":${JSON.stringify(JSON.stringify(ctx))}}`),
+      'https://cdn/1.jpg': file('JPG1', 'image/jpeg'),
+      'https://cdn/2.jpg': file('JPG2', 'image/jpeg'),
+      'https://cdn/3.jpg': file('JPG3', 'image/jpeg'),
+      ...uploaded(3),
+    });
+    const { c, calls } = slack(uploads(3), e, web.fetch);
+    expect(await runOn({ text: '<https://www.instagram.com/p/Dgxy5HPjTsw/?img_index=3>', channel: 'C0CH', ts: '7.000007', thread: '7.000007' }, { ...e, ENRICH_HOSTS: '' }, c))
+      .toBe('🎬 uploaded 3 photos');
+    expect(web.posted().map(({ body }) => body)).toEqual(['JPG1', 'JPG2', 'JPG3']);
+    expect(calls().filter(({ method }) => method !== 'conversations.join').map(({ method, body }) => [method, body.filename ?? body])).toEqual([
+      ['files.getUploadURLExternal', 'instagram-Dgxy5HPjTsw-1.jpg'],
+      ['files.getUploadURLExternal', 'instagram-Dgxy5HPjTsw-2.jpg'],
+      ['files.getUploadURLExternal', 'instagram-Dgxy5HPjTsw-3.jpg'],
+      ['files.completeUploadExternal', {
+        files: [1, 2, 3].map((i) => ({ id: `F0${i}`, title: '@hellgateny' })), channel_id: 'C0CH', thread_ts: '7.000007',
+        initial_comment: '*@hellgateny*\n> Looks like a bike lane is back on the menu.',
+      }],
+    ]);
+  });
+
+  it("falls back to the mirror without embed data, and skips what's neither video nor image (then enriches as before)", async () => {
     const web = fakeWeb({
       'https://www.instagram.com/p/DgAnElDTnDQ/embed/captioned/': () => new Response('<html>login</html>', { headers: { 'content-type': 'text/html' } }),
-      'https://eeinstagram.com/videos/DgAnElDTnDQ/1': video('JPEG', 'image/jpeg'),
+      'https://eeinstagram.com/videos/DgAnElDTnDQ/1': file('<html>', 'text/html'),
     });
     const { c, calls } = slack({ 'chat.postMessage': ok({ ts: '8.000008' }) }, { ...e, ENRICH_HOSTS: 'x.com' }, web.fetch);
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    await handleEvent(msg('https://www.instagram.com/reel/DgAnElDTnDQ/ and https://x.com/nasa/status/9'), { ...e, VIDEO_HOSTS: 'instagram.com', ENRICH_HOSTS: 'x.com' }, c);
+    await handleEvent(msg('https://www.instagram.com/reel/DgAnElDTnDQ/ and https://x.com/nasa/status/9'), { ...e, MEDIA_HOSTS: 'instagram.com', ENRICH_HOSTS: 'x.com' }, c);
     errors.mockRestore();
     expect(web.urls()).toEqual(['https://www.instagram.com/p/DgAnElDTnDQ/embed/captioned/', 'https://eeinstagram.com/videos/DgAnElDTnDQ/1']);
     expect(calls().map(({ method, body }) => [method, body.text])).toEqual([['chat.postMessage', 'Better preview: https://fixupx.com/nasa/status/9']]);
   });
 
-  it('skips a video over VIDEO_MAX_MB without reading it', async () => {
+  it('skips a video over MEDIA_MAX_MB without reading it', async () => {
     const big = () => new Response('x', { headers: { 'content-type': 'video/mp4', 'content-length': String(2 * 1024 * 1024) } });
     const web = fakeWeb({
       'https://api.fxtwitter.com/2/status/123': () => Response.json({ status: { text: 't', author: { screen_name: 'a' }, media: { videos: [{ url: 'https://video.twimg.com/v.mp4' }] } } }),
@@ -242,7 +295,7 @@ describe('video replies', () => {
     });
     const { c, calls } = slack({}, { ...e, ENRICH_HOSTS: '' }, web.fetch);
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
-    await handleEvent(msg('https://x.com/a/status/123'), { ...e, ENRICH_HOSTS: '', VIDEO_MAX_MB: '1' }, c);
+    await handleEvent(msg('https://x.com/a/status/123'), { ...e, ENRICH_HOSTS: '', MEDIA_MAX_MB: '1' }, c);
     expect(errors.mock.calls).toEqual([['slinky: skipping https://video.twimg.com/v.mp4: 200 video/mp4 2097152 bytes']]);
     errors.mockRestore();
     expect(calls()).toEqual([]);
@@ -250,7 +303,7 @@ describe('video replies', () => {
 });
 
 describe('runOn (the "Fetch video / clean link" shortcut, or a pasted link to someone else\'s message)', () => {
-  const e = { ...env, VIDEO_HOSTS: 'x.com', ENRICH_HOSTS: '' };
+  const e = { ...env, MEDIA_HOSTS: 'x.com', ENRICH_HOSTS: '' };
   const fx = (videos: unknown[]) => () => Response.json({ status: { text: 'Liftoff!', author: { screen_name: 'nasa' }, media: { videos } } });
   const join = { as: 'bot', http: 'POST', method: 'conversations.join', body: { channel: 'C0CH' } };
   const reply = { user: 'U0ANN', text: 'https://x.com/nasa/status/123', channel: 'C0CH', ts: '7.000009', thread: '7.000007' };
@@ -259,18 +312,17 @@ describe('runOn (the "Fetch video / clean link" shortcut, or a pasted link to so
     const web = fakeWeb({
       'https://api.fxtwitter.com/2/status/123': fx([{ url: 'https://video.twimg.com/v.mp4' }]),
       'https://video.twimg.com/v.mp4': () => new Response('MP4', { headers: { 'content-type': 'video/mp4' } }),
+      'https://files.slack.com/upload/v1/abc': () => new Response('OK'),
     });
     const { c, calls } = slack({
       'conversations.join': ok({ channel: { id: 'C0CH' } }),
       'files.getUploadURLExternal': ok({ upload_url: 'https://files.slack.com/upload/v1/abc', file_id: 'F0VID' }),
-      upload_url: { body: 'OK' },
       'files.completeUploadExternal': ok({ files: [{ id: 'F0VID' }] }),
     }, e, web.fetch);
     expect(await runOn(reply, e, c)).toBe('👋 joined <#C0CH>\n🎬 uploaded 1 video');
     expect(calls().map(({ method, body }) => [method, body.thread_ts])).toEqual([
       ['conversations.join', undefined],
       ['files.getUploadURLExternal', undefined],
-      ['upload_url', undefined],
       ['files.completeUploadExternal', '7.000007'],
     ]);
     expect(calls()[0]).toEqual(join);
@@ -283,7 +335,7 @@ describe('runOn (the "Fetch video / clean link" shortcut, or a pasted link to so
       await runOn(reply, e, c),
       await runOn({ ...reply, text: 'no links here' }, e, c),
     ]).toEqual([
-      '🤷 no video I could get from the linked post',
+      '🤷 no video or photo I could get from the linked post',
       '🤷 nothing to do: no tracking params, videos, or links to enrich',
     ]);
   });

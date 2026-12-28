@@ -2,14 +2,14 @@
 
 A [Cloudflare Worker] on the [Slack Events API] (+ interactivity) that keeps links clean, previews useful, and threads tidy.
 
-- **Sanitize** — strips tracking / impression params (`utm_*`, `fbclid`, `igshid`, `gclid`, YouTube `si`, X `s`/`t`, …). Either edits *your own* messages in place (`chat.update`, user token) or replies to *anyone's* with the cleaned URL (`(sans tracking: …)`, bot token), per `SANITIZE_MODE`.
-- **Video** — uploads the video from a linked X or Instagram post into the message's thread, with the post's author and text, so it plays right in Slack.
-- **Enrich** — replies in-thread with a better-unfurling mirror link (X → `fixupx`) so Slack shows a real preview.
+- **Sanitize** — strips tracking / impression params (`utm_*`, `fbclid`, `gclid`, YouTube `si`/`is`, X `s`/`t`/`a`, any param on an Instagram link but `img_index`, …). Either edits *your own* messages in place (`chat.update`, user token) or replies to *anyone's* with the cleaned URL (`(sans tracking: …)`, bot token), per `SANITIZE_MODE`.
+- **Media** — uploads the video from a linked X post, or the videos and photos from a linked Instagram post, into the message's thread, quoting the post's author and text, so it plays (or shows) right in Slack.
+- **Enrich** — replies in-thread with a better-unfurling mirror link (X → `fixupx`). Off by default: Slack's own X previews are now better.
 - **Nudge** — react a trigger emoji on a reply that landed in-channel instead of in a thread; slinky DMs the author a friendly "reply in a thread" how-to, so the reminder comes from a bot, not personally from an admin.
 - **Move** — re-post such a stray message into the right thread *as the original author* (customized sender) and delete the original.
 - **Strip** — remove the link-preview cards from one of your own messages (all, or the ones you pick) — Slack's mobile app can't.
 
-Move and strip act on an existing message, invoked from its **⋯ menu** (message shortcuts — desktop and mobile) or by **pasting its link into a DM to slinky**. (Forwarding doesn't work: Slack's forward dialog doesn't list app DMs.) The passive behaviors (sanitize, video, enrich) can be run the same ways on demand: the ⋯ menu's **Fetch video / clean link**, or a pasted link to someone else's message.
+Move and strip act on an existing message, invoked from its **⋯ menu** (message shortcuts — desktop and mobile) or by **pasting its link into a DM to slinky**. (Forwarding doesn't work: Slack's forward dialog doesn't list app DMs.) The passive behaviors (sanitize, media, enrich) can be run the same ways on demand: the ⋯ menu's **Fetch video / clean link**, or a pasted link to someone else's message.
 
 Everything is idempotent and loop-safe: a clean message produces no edit, and the Worker ignores Slack retries and any message carrying a subtype or `bot_id` (so its own edits/replies/previews never re-fire). Commands are owner-gated.
 
@@ -25,25 +25,34 @@ Everything is idempotent and loop-safe: a clean message produces no edit, and th
 
 The reply suppresses its own unfurl by default (`REPLY_UNFURL=false`) — the point is the clean URL text, not a second preview card. Multiple cleaned URLs in one message are listed comma-separated inside one note.
 
-### Video (passive, channel messages)
+Which params go: a denylist (`utm_*`, `fbclid`, `gclid`, …, plus short names only on the hosts that use them for tracking: YouTube `si`/`is`, X `s`/`t`), and an allowlist for links whose params are all tracking but a few: Instagram (keeps only `img_index`; its share links name their param randomly, `?jplx=…`, `?evlk=…`, …), X and TikTok post links (keep none). Message text arrives with `&` as `&amp;` and pasted links labeled with a shortened copy of the URL (`<url|instagram.com/reel/…?igsh=…>`); such a label is rebuilt from the clean URL, while a label someone wrote is kept.
 
-Slack only plays video inline for a few providers (YouTube, Vimeo, …); an X or Instagram link gets at best a thumbnail. So for a link to a post with video, slinky uploads the MP4 into the message's thread. The file's comment is `*@author*: <the post's text>` (cut at 300 characters), so the gist is readable without leaving Slack. If sanitize also has a `(sans tracking: …)` note for the message, it goes in the same comment rather than a separate reply.
+### Media (passive, channel messages)
 
-- **X**: via the [FxTwitter API][fxtwitter]; the ≈720p MP4 (the highest bitrate ≤ 2.5 Mbps), not the 4K one.
-- **Instagram**: via the post's own embed page (`/p/<code>/embed/captioned/`), falling back to the InstaFix mirror `eeinstagram.com`. Reels with licensed music can't be embedded and are skipped. `instagram.com/share/…` links are resolved first.
-- Up to 4 videos per message, each at most `VIDEO_MAX_MB`. A message that got a video gets no enrich reply as well. Failures are logged (`wrangler tail`) and otherwise silent.
+Slack only plays video inline for a few providers (YouTube, Vimeo, …): an X link's preview shows a still with a play button that only enlarges the still, and an Instagram link's is usually a "Login • Instagram" card. So for each linked post, slinky replies in the message's thread with the post's media as files, which play (videos) or show (photos) in Slack, and a comment quoting it:
 
-`VIDEO_HOSTS` enables it per platform (`x.com` / `twitter.com`, `instagram.com`). It needs the bot's `files:write` scope. Design notes and the sources' details are in [`specs/video-replies.md`](specs/video-replies.md).
+```
+*@hellgateny*
+> Looks like a bike lane is back on the menu.
+```
+
+(the text cut at 6 lines / 300 characters). If sanitize also has a `(sans tracking: …)` note for the message, it goes in the same comment rather than a separate reply. While slinky works, the message carries a `WORKING_EMOJI` reaction (default ⏳; needs `reactions:write`).
+
+- **X**: videos only (Slack's own preview shows the photos), via the [FxTwitter API][fxtwitter], else the [vxTwitter API][vxtwitter] (each sometimes answers a Worker with a Cloudflare block page); the ≈720p MP4 (the highest bitrate ≤ 2.5 Mbps), not the 4K one.
+- **Instagram**: videos and photos (a carousel's items in order), via the post's own embed page (`/p/<code>/embed/captioned/`), falling back to the InstaFix mirror `eeinstagram.com`. A reel with licensed music can't be embedded: its cover photo stands in. `instagram.com/share/…` links are resolved first.
+- One reply per post, at most 4 files per message, each at most `MEDIA_MAX_MB`. A message that got media gets no enrich reply as well. Failures are logged (`wrangler tail`) and otherwise silent.
+
+`MEDIA_HOSTS` enables it per platform (`x.com` / `twitter.com`, `instagram.com`). It needs the bot's `files:write` scope. Design notes and the sources' details are in [`specs/video-replies.md`](specs/video-replies.md).
 
 ### On demand: "Fetch video / clean link"
 
-The passive behaviors only see channels slinky is in. To run them on any message, use its ⋯ menu's **Fetch video / clean link**, or paste a link to it into a DM to slinky (a link to one of *your* messages is a strip command instead). Slinky joins the channel first if it's public and slinky isn't in it (`channels:join`), then sanitizes / uploads / enriches as it would have passively, replying in the message's thread. It tells you what it did (an ephemeral note for the shortcut, a DM reply for a pasted link), including why it did nothing. A private channel still needs `/invite @Slinky`.
+The passive behaviors only see channels slinky is in. To run them on any message, use its ⋯ menu's **Fetch video / clean link**, or paste a link to it into a DM to slinky (a link to one of *your* messages is a strip command instead). Slinky joins the channel first if it's public and slinky isn't in it (`channels:join`), then sanitizes / uploads media / enriches as it would have passively, replying in the message's thread. It tells you what it did (an ephemeral note for the shortcut, a DM reply for a pasted link), including why it did nothing. A private channel still needs `/invite @Slinky`.
 
 Joining is permanent: from then on slinky handles that channel's messages passively too. There's no auto-join of every public channel yet; `channels:read` is granted for that.
 
 ### Enrich (passive, channel messages)
 
-A link to a host in `ENRICH_HOSTS` gets a threaded bot reply with a mirror URL that unfurls properly. Only the first matching link per message is enriched. Only X has a working mirror (`fixupx`) as of 2026-12: ddinstagram, vxtiktok and rxddit are gone.
+A link to a host in `ENRICH_HOSTS` gets a threaded bot reply with a mirror URL that unfurls properly. Only the first matching link per message is enriched. Only X has a working mirror (`fixupx`) as of 2026-12: ddinstagram, vxtiktok and rxddit are gone. It's off by default (`ENRICH_HOSTS = ""`): Slack's own preview of an X link now shows the post's author, text and image, and fixupx's card adds its branding without adding anything else.
 
 ### Nudge (passive, reaction-triggered)
 
@@ -121,9 +130,10 @@ For a second workspace (e.g. OA), repeat with its own app + a `wrangler` env (`w
 | `SANITIZE_MODE` | `both` | `edit` \| `reply` \| `both` |
 | `REPLY_PREFIX` | `sans tracking: ` | prefix inside the sanitize reply's parens |
 | `REPLY_UNFURL` | `false` | `true` lets the sanitize reply unfurl its URL |
-| `ENRICH_HOSTS` | `x.com,twitter.com` | comma-separated hosts to enrich (empty ⇒ off) |
-| `VIDEO_HOSTS` | — (off) | `x.com` / `twitter.com` / `instagram.com`: upload linked posts' videos |
-| `VIDEO_MAX_MB` | `25` | per-file cap for video uploads |
+| `ENRICH_HOSTS` | — (off) | comma-separated hosts to enrich (`x.com,twitter.com`) |
+| `MEDIA_HOSTS` | — (off) | `x.com` / `twitter.com` / `instagram.com`: upload linked posts' media |
+| `MEDIA_MAX_MB` | `25` | per-file cap for media uploads |
+| `WORKING_EMOJI` | — (none) | reaction on a message while its media is fetched (e.g. `hourglass_flowing_sand`) |
 | `PREVIEW_BEFORE_SEND` | `true` | `false` runs move immediately (no 👍 gate) |
 | `PREVIEW_TTL_SEC` | `3600` | how long a pending move preview waits for a reaction |
 | `NUDGE_EMOJI` | — (off) | reaction shortcode that triggers a thread-nudge DM (e.g. `thread`) |
@@ -131,7 +141,7 @@ For a second workspace (e.g. OA), repeat with its own app + a `wrangler` env (`w
 | `NUDGE_TEXT` | built-in | override the nudge DM body (`{author}` interpolated) |
 | `NUDGE_IMAGE_URLS` | — | comma-sep screenshot URLs for the nudge DM |
 
-Secrets (`wrangler secret put …`): `SLACK_SIGNING_SECRET`, `SLACK_USER_TOKEN`, `SLACK_BOT_TOKEN` (optional; required for reply/video/enrich/preview/nudge/move).
+Secrets (`wrangler secret put …`): `SLACK_SIGNING_SECRET`, `SLACK_USER_TOKEN`, `SLACK_BOT_TOKEN` (optional; required for reply/media/enrich/preview/nudge/move).
 
 ## Why a Worker (not Socket Mode)
 
@@ -153,7 +163,7 @@ The Slack side is built on [`@open-athena/thrds`][thrds]: its `slackHandler` ver
 
 - **Tracking params** — `src/sanitize.ts`: a global denylist + `utm_`-style prefixes, plus a per-host table for short names (`si`, `s`, `t`, `ref`) that are only tracking on specific sites — so a legitimate `?s=query` elsewhere survives.
 - **Mirror domains** — `src/enrich.ts`. They rot over time; edit the table (or lift it into `[vars]` / KV).
-- **Video sources** — `src/video.ts` (parsing) and `replyWithVideos` in `src/handlers.ts` (fetching). Third-party sources rot too; `wrangler tail` shows which step failed.
+- **Media sources** — `src/video.ts` (parsing) and `replyWithMedia` / `postMedia` in `src/handlers.ts` (fetching). Third-party sources rot too; `wrangler tail` shows which step failed.
 - **Nudge copy / screenshots** — `NUDGE_TEXT` / `NUDGE_IMAGE_URLS` vars, or the default body in `src/nudge.ts`.
 
 ## Caveats
@@ -167,3 +177,4 @@ The Slack side is built on [`@open-athena/thrds`][thrds]: its `slackHandler` ver
 [Slack Events API]: https://docs.slack.dev/apis/events-api/
 [thrds]: https://github.com/Open-Athena/thrds
 [fxtwitter]: https://github.com/FxEmbed/FxEmbed
+[vxtwitter]: https://github.com/dylanpdx/BetterTwitFix

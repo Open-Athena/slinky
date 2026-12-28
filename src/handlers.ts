@@ -1,7 +1,7 @@
 // The Slack glue behind index.ts: one request's handler (`receiver`), and the event and
 // interaction handlers it routes to, acting through `Clients`.
 
-import { decodePrivateMetadata, fitsPrivateMetadata } from '@open-athena/thrds';
+import { decodePrivateMetadata, fitsPrivateMetadata, type SlackClient } from '@open-athena/thrds';
 import {
   isMessageAction,
   isViewSubmission,
@@ -39,12 +39,13 @@ import {
 } from './modals';
 import { buildNudge, nudgers } from './nudge';
 import {
-  fxVideos,
-  instagramEmbedVideos,
+  fxMedia,
+  vxMedia,
+  instagramEmbedMedia,
   instagramShortcode,
   uploadComment,
   videoPosts,
-  type PostVideos,
+  type PostMedia,
   type VideoPost,
 } from './video';
 import { attempt, clients, logged, type Clients, type Outcome } from './clients';
@@ -123,13 +124,14 @@ export interface Target {
   thread: string;
 }
 
-// What `processMessage` did. `posts` counts linked X / Instagram posts, `videos` the uploads;
-// `errors` are failed Slack calls (also logged).
+// What `processMessage` did. `posts` counts linked X / Instagram posts, `videos` / `images`
+// the files uploaded from them; `errors` are failed Slack calls (also logged).
 export interface Processed {
   edited: boolean;
   noted: boolean;
   posts: number;
   videos: number;
+  images: number;
   enriched: boolean;
   errors: string[];
 }
@@ -137,11 +139,11 @@ export interface Processed {
 // Sanitize, video, enrich, in that order:
 //   (A) sanitize tracking params: edit the owner's own message in place, and/or note the clean
 //       URLs in a reply (posted after any video upload, which carries the note instead);
-//   (B) upload linked posts' videos, the sanitize note in the first one's comment. Their
-//       comments carry the posts' text, so they need no enrich reply as well;
+//   (B) upload linked posts' videos / photos, the sanitize note in the first one's comment.
+//       Their comments carry the posts' text, so they need no enrich reply as well;
 //   (C) enrich a poorly-embedding link with a mirror-link reply.
 export async function processMessage(m: Target, env: Env, c: Clients): Promise<Processed> {
-  const r: Processed = { edited: false, noted: false, posts: 0, videos: 0, enriched: false, errors: [] };
+  const r: Processed = { edited: false, noted: false, posts: 0, videos: 0, images: 0, enriched: false, errors: [] };
   const step = async (what: string, f: () => Promise<unknown>): Promise<boolean> => {
     const res = await attempt(f);
     if (res.ok) return true;
@@ -163,13 +165,14 @@ export async function processMessage(m: Target, env: Env, c: Clients): Promise<P
     if (shouldReply) note = buildSanitizeReply(env.REPLY_PREFIX ?? 'sans tracking: ', changed);
   }
 
-  await replyWithVideos(m, env, c, note, r, step);
+  await replyWithMedia(m, env, c, note, r, step);
+  const uploaded = r.videos + r.images;
   const { bot } = c;
-  if (note && r.videos === 0 && bot) {
+  if (note && uploaded === 0 && bot) {
     const unfurl = env.REPLY_UNFURL === 'true';
     r.noted = await step('sanitize reply', () => bot.in(channel).post({ text: note, unfurl }, thread));
   }
-  if (r.videos > 0) return r;
+  if (uploaded > 0) return r;
 
   if (bot && env.ENRICH_HOSTS) {
     const hosts = env.ENRICH_HOSTS.split(',').map((s) => s.trim()).filter(Boolean);
@@ -198,10 +201,10 @@ export function runStatus(channel: string, r: Processed, joined: boolean, joinEr
   const lines = [
     joined ? `👋 joined <#${channel}>` : '',
     r.edited ? '✏️ removed tracking params from your message' : '',
-    r.videos > 0 ? `🎬 uploaded ${s(r.videos, 'video')}` : '',
+    r.videos + r.images > 0 ? `🎬 uploaded ${[r.videos ? s(r.videos, 'video') : '', r.images ? s(r.images, 'photo') : ''].filter(Boolean).join(', ')}` : '',
     r.noted ? '🧹 replied with the clean URL' : '',
     r.enriched ? '🔗 replied with a better-preview link' : '',
-    r.posts > 0 && r.videos === 0 ? `🤷 no video I could get from the linked ${r.posts === 1 ? 'post' : 'posts'}` : '',
+    r.posts > 0 && r.videos + r.images === 0 ? `🤷 no video or photo I could get from the linked ${r.posts === 1 ? 'post' : 'posts'}` : '',
     r.errors.length > 0
       ? `⚠️ ${r.errors.join('; ')}${joinError ? ` (couldn't join <#${channel}>: ${joinError}; if it's private, \`/invite @Slinky\` there)` : ''}`
       : '',
@@ -460,15 +463,16 @@ async function dmUser(userId: string, msg: { text: string; blocks?: unknown[] },
   await logged('DM', bot.in(opened.value).post({ text: msg.text, ...(msg.blocks ? { blocks: msg.blocks } : {}) }));
 }
 
-// Video replies (specs/video-replies.md): upload each linked post's videos (up to
-// MAX_VIDEOS per message) into the message's thread, each post's first with its author and
-// text as the comment, and the message's first also with the sanitize `note`, if any.
-// Best-effort: a post whose video can't be had is logged and skipped. Counts posts and
-// uploads into `r`; a failed upload is a `step` error.
-const MAX_VIDEOS = 4;
+// Media replies (specs/video-replies.md): for each linked post, one reply in the message's
+// thread with its videos / photos (up to MAX_FILES per message) and its author and text as
+// the comment; the message's first reply also carries the sanitize `note`, if any. While it
+// works, slinky reacts to the message with WORKING_EMOJI. Best-effort: a post whose media
+// can't be had is logged and skipped. Counts posts and uploads into `r`; a failed upload is a
+// `step` error.
+const MAX_FILES = 4;
 const UA = 'Mozilla/5.0 (compatible; slinky/0.1)';
 
-async function replyWithVideos(
+async function replyWithMedia(
   m: Target,
   env: Env,
   c: Clients,
@@ -477,52 +481,97 @@ async function replyWithVideos(
   step: (what: string, f: () => Promise<unknown>) => Promise<boolean>,
 ): Promise<void> {
   const { bot } = c;
-  const hosts = (env.VIDEO_HOSTS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  const hosts = (env.MEDIA_HOSTS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!bot || hosts.length === 0) return;
-  const maxBytes = (Number(env.VIDEO_MAX_MB) || 25) * 1024 * 1024;
   const posts = videoPosts(m.text, hosts);
   r.posts = posts.length;
-  for (const post of posts) {
-    let found: { name: string; videos: PostVideos } | null;
-    try {
-      found = await postVideos(post, c);
-    } catch (e) {
-      console.error('slinky: video lookup failed:', post, e);
-      continue;
-    }
-    if (!found) continue;
-    const { name, videos } = found;
-    for (const [i, url] of videos.videos.entries()) {
-      if (r.videos >= MAX_VIDEOS) return;
-      let bytes: Uint8Array | null;
+  if (posts.length === 0) return;
+  const maxBytes = (Number(env.MEDIA_MAX_MB) || 25) * 1024 * 1024;
+  const emoji = env.WORKING_EMOJI;
+  const reaction = { channel: m.channel, timestamp: m.ts, name: emoji };
+  const reacted = emoji ? (await attempt(() => bot.api('reactions.add', reaction))).ok : false;
+  try {
+    for (const post of posts) {
+      if (r.videos + r.images >= MAX_FILES) return;
+      let found: { name: string; post: PostMedia } | null;
       try {
-        bytes = await download(url, c, maxBytes);
+        found = await postMedia(post, c);
       } catch (e) {
-        console.error('slinky: video download failed:', url, e);
+        console.error('slinky: media lookup failed:', post, e);
         continue;
       }
-      if (!bytes) continue;
-      const file = videos.videos.length > 1 ? `${name}-${i + 1}.mp4` : `${name}.mp4`;
-      const comment = [i === 0 ? uploadComment(videos) : '', r.videos === 0 ? note ?? '' : ''].filter(Boolean).join('\n');
-      const done = await step(`uploading ${file}`, () => bot.upload(file, bytes, {
-        channel: m.channel, threadTs: m.thread, processed: false,
-        ...(comment ? { initialComment: comment } : {}),
-        ...(videos.author ? { title: `@${videos.author}` } : {}),
+      if (!found || found.post.media.length === 0) continue;
+      const { name, post: { author, media } } = found;
+      const files: { id: string; title: string }[] = [];
+      let videos = 0;
+      for (const [i, { url }] of media.entries()) {
+        if (r.videos + r.images + files.length >= MAX_FILES) break;
+        let got: { bytes: Uint8Array; type: string } | null;
+        try {
+          got = await download(url, c, maxBytes);
+        } catch (e) {
+          console.error('slinky: download failed:', url, e);
+          continue;
+        }
+        if (!got) continue;
+        const file = `${media.length > 1 ? `${name}-${i + 1}` : name}.${extension(got.type)}`;
+        const id = await uploadBytes(bot, c, file, got.bytes);
+        if (!id) continue;
+        files.push({ id, title: author ? `@${author}` : file });
+        if (got.type.startsWith('video/')) videos++;
+      }
+      if (files.length === 0) continue;
+      const comment = [uploadComment(found.post), r.videos + r.images === 0 ? note ?? '' : ''].filter(Boolean).join('\n');
+      const done = await step(`uploading ${name}`, () => bot.api('files.completeUploadExternal', {
+        files, channel_id: m.channel, thread_ts: m.thread, ...(comment ? { initial_comment: comment } : {}),
       }));
-      if (done) r.videos++;
+      if (done) {
+        r.videos += videos;
+        r.images += files.length - videos;
+      }
     }
+  } finally {
+    if (reacted) await logged('reactions.remove', bot.api('reactions.remove', reaction));
   }
 }
 
-// A post's videos from its source, named for the upload (`x-<id>`, `instagram-<shortcode>`).
+// Upload a file's bytes (`files.getUploadURLExternal`, then a POST to its URL) without sharing
+// it; `files.completeUploadExternal` shares a post's files together. Its id, or null (logged).
+async function uploadBytes(bot: SlackClient, c: Clients, name: string, bytes: Uint8Array): Promise<string | null> {
+  const target = await attempt(() => bot.api('files.getUploadURLExternal', { filename: name, length: bytes.byteLength }));
+  if (!target.ok) return console.error(`slinky: upload URL for ${name} failed: ${target.error}`), null;
+  const res = await c.web(target.value.upload_url as string, { method: 'POST', body: bytes });
+  await res.body?.cancel();
+  if (!res.ok) return console.error(`slinky: uploading ${name} failed: ${res.status}`), null;
+  return target.value.file_id as string;
+}
+
+const EXTENSIONS: Record<string, string> = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
+const extension = (type: string) => EXTENSIONS[type.split(';')[0].trim()] ?? type.split('/')[1]?.split(';')[0] ?? 'bin';
+
+// A post's media from its source, named for the upload (`x-<id>`, `instagram-<shortcode>`).
 // Null when there's nothing to upload (logged when the source failed).
-async function postVideos(post: VideoPost, c: Clients): Promise<{ name: string; videos: PostVideos } | null> {
+async function postMedia(post: VideoPost, c: Clients): Promise<{ name: string; post: PostMedia } | null> {
   const get = (url: string, init: RequestInit = {}) => c.web(url, { ...init, headers: { 'user-agent': UA } });
   if (post.platform === 'x') {
-    const res = await get(`https://api.fxtwitter.com/2/status/${post.id}`);
-    const videos = res.ok ? fxVideos(await res.json()) : null;
-    if (!videos) console.error(`slinky: fxtwitter ${res.status} for ${post.id}`);
-    return videos && { name: `x-${post.id}`, videos };
+    // fxtwitter, else vxtwitter: each sometimes answers a Worker with a Cloudflare block page.
+    const sources = [
+      { name: 'fxtwitter', url: `https://api.fxtwitter.com/2/status/${post.id}`, parse: fxMedia },
+      { name: 'vxtwitter', url: `https://api.vxtwitter.com/i/status/${post.id}`, parse: vxMedia },
+    ];
+    for (const { name, url, parse } of sources) {
+      const res = await get(url);
+      const body = await res.text();
+      let found: PostMedia | null = null;
+      try {
+        found = res.ok ? parse(JSON.parse(body)) : null;
+      } catch {
+        // not JSON: a challenge page served with 200
+      }
+      if (found) return { name: `x-${post.id}`, post: found };
+      console.error(`slinky: ${name} ${res.status} for ${post.id}: ${body.slice(0, 120).replace(/\s+/g, ' ')}`);
+    }
+    return null;
   }
   let shortcode: string | null;
   if (post.platform === 'instagram-share') {
@@ -533,21 +582,21 @@ async function postVideos(post: VideoPost, c: Clients): Promise<{ name: string; 
     shortcode = post.shortcode;
   }
   const res = await get(`https://www.instagram.com/p/${shortcode}/embed/captioned/`);
-  const videos = res.ok ? instagramEmbedVideos(await res.text()) : null;
-  if (videos) return { name: `instagram-${shortcode}`, videos };
+  const found = res.ok ? instagramEmbedMedia(await res.text()) : null;
+  if (found) return { name: `instagram-${shortcode}`, post: found };
   // No post data (a login wall, or a blocked IP): try the InstaFix mirror, which redirects to
-  // the MP4 (or, for a reel it can't play, to an image, which `download` rejects).
+  // the MP4 (or, for a reel it can't play, to its cover image).
   console.error(`slinky: instagram embed ${res.status} for ${shortcode}, no post data; trying the mirror`);
-  return { name: `instagram-${shortcode}`, videos: { author: '', text: '', videos: [`https://eeinstagram.com/videos/${shortcode}/1`] } };
+  return { name: `instagram-${shortcode}`, post: { author: '', text: '', media: [{ kind: 'video', url: `https://eeinstagram.com/videos/${shortcode}/1` }] } };
 }
 
-// A video's bytes, or null if it isn't a video or is over `maxBytes` (checked against
-// `Content-Length` before reading, and while reading when there's none).
-async function download(url: string, c: Clients, maxBytes: number): Promise<Uint8Array | null> {
+// A video's or image's bytes and type, or null if it's neither or is over `maxBytes` (checked
+// against `Content-Length` before reading, and while reading when there's none).
+async function download(url: string, c: Clients, maxBytes: number): Promise<{ bytes: Uint8Array; type: string } | null> {
   const res = await c.web(url, { headers: { 'user-agent': UA } });
   const type = res.headers.get('content-type') ?? '';
   const declared = Number(res.headers.get('content-length') ?? NaN);
-  if (!res.ok || !type.startsWith('video/') || declared > maxBytes || !res.body) {
+  if (!res.ok || !/^(video|image)\//.test(type) || declared > maxBytes || !res.body) {
     await res.body?.cancel();
     console.error(`slinky: skipping ${url}: ${res.status} ${type} ${declared} bytes`);
     return null;
@@ -572,5 +621,5 @@ async function download(url: string, c: Clients, maxBytes: number): Promise<Uint
     bytes.set(chunk, at);
     at += chunk.byteLength;
   }
-  return bytes;
+  return { bytes, type };
 }

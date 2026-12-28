@@ -56,6 +56,7 @@ oauth_config:
       - files:write            # upload linked posts' videos into their threads
       - users:read             # look up that author's display name + avatar
       - reactions:read         # 👍 preview confirm, and the thread-nudge trigger
+      - reactions:write        # ⏳ on a message while fetching its posts' media
       - im:write               # open a DM to nudge a message's author
       - channels:history       # read channel messages (sanitize/enrich) — trim types you don't use
       - groups:history

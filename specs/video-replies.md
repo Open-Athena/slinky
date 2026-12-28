@@ -1,42 +1,51 @@
-# Video replies: upload a linked post's video into the thread
+# Media replies: upload a linked post's video (or Instagram photos) into the thread
 
 ## Why
 
-Teammates share X and Instagram links that others can't or won't click through: no account, a login wall, or just not wanting to leave Slack. In OA it's mostly X; in HCCS mostly Instagram, often with `igsh` tracking. Slack only plays video inline for a few providers (YouTube, Vimeo, …). Links to anything else get at most a thumbnail card, and enrich's mirror links (`fixupx`, `ddinstagram`, …) only improve that card. To play in Slack, the MP4 itself has to be uploaded.
+Teammates share X and Instagram links that others can't or won't click through: no account, a login wall, or just not wanting to leave Slack. In OA it's mostly X; in HCCS mostly Instagram, with tracking params. Slack only plays video inline for a few providers (YouTube, Vimeo, …). An X link's preview shows a still with a play button that, clicked, only enlarges the still (verified 2026-12-28); an Instagram link's preview is usually "Login • Instagram" (Instagram serves Slack's fetcher a login wall for most posts, tracking params or not). To play in Slack, the MP4 itself has to be uploaded; for an Instagram photo post, the photos.
 
 ## Behavior
 
-On a channel message (anyone's) that links to an X or Instagram post with video, slinky replies in its thread with the video as an uploaded file. The file message's comment carries the post's author and text, so the gist is readable without opening anything: `*@SpaceX*: Mechazilla catches Starship!` (escaped, cut at 300 characters). A post with several videos gets up to 4 uploads. Hosts are configured by `VIDEO_HOSTS`, which is empty (off) by default.
+On a channel message (anyone's) that links to an X or Instagram post, slinky replies in its thread with one message per post: the post's media as uploaded files, and a comment quoting the post:
 
-- **Size.** Each file is capped at `VIDEO_MAX_MB` (default 25). For X, the variant is chosen by bitrate (`pickFormat`: the highest MP4 at or under 2.5 Mbps, about 720p, else the lowest), since `.url` is the 4K file. The download checks `Content-Length` before reading the body.
-- **Enrich.** A message whose video was uploaded gets no enrich mirror reply as well: the upload's comment already carries the text.
-- **Failures** (no video, login wall, music-blocked reel, too big) are logged and otherwise silent. A plain photo or text post falls through to enrich as before. Enrich's Instagram, TikTok and Reddit mirrors are dead (ddinstagram doesn't resolve, vxtiktok was shut down after a legal request, rxddit returns 502), so they were dropped and `ENRICH_HOSTS` defaults to X only.
-- **Sanitize**: when a message gets a video, sanitize's `(sans tracking: …)` note goes on a second line of the first upload's comment, rather than in a separate reply. X share links nearly always carry `?s=…&t=…`, so separate replies would double up on most X links. The owner's own messages are still edited in place, as before.
+```
+*@hellgateny*
+> Looks like a bike lane is back on the menu.
+```
+
+(escaped; line breaks kept, runs of blank lines collapsed; cut at 6 lines / 300 code points). Hosts are configured by `MEDIA_HOSTS`, which is empty (off) by default.
+
+- **What's uploaded.** X: a post's videos and GIFs (MP4s), not its photos, which Slack's own preview shows. Instagram: its videos and photos, a carousel's items in order; a reel with licensed music (no `video_url`) gets its cover photo.
+- **Size.** At most 4 files per message, each capped at `MEDIA_MAX_MB` (default 25). For X, the variant is chosen by bitrate (`pickFormat`: the highest MP4 at or under 2.5 Mbps, about 720p, else the lowest), since `.url` is the 4K file. The download checks `Content-Length` before reading the body, and the type (`video/*` or `image/*`).
+- **Working reaction.** While slinky fetches a message's media, the message carries a `WORKING_EMOJI` reaction (`hourglass_flowing_sand` in `wrangler.toml`; a custom emoji's name works too), removed when done. Needs `reactions:write`.
+- **Enrich.** A message that got media gets no enrich mirror reply as well: the comment already carries the text. Enrich is off by default now anyway (`ENRICH_HOSTS = ""`): its Instagram, TikTok and Reddit mirrors are dead (ddinstagram doesn't resolve, vxtiktok was shut down after a legal request, rxddit returns 502), and Slack's own X preview beats fixupx's card, which adds its branding and nothing else.
+- **Failures** (login wall, a blocked source, too big) are logged and otherwise silent. The on-demand runs (`runOn`) report them.
+- **Sanitize**: when a message gets media, sanitize's `(sans tracking: …)` note goes on its own line of the first reply's comment, rather than in a separate reply. X share links nearly always carry `?s=…&t=…`, so separate replies would double up on most X links. The owner's own messages are still edited in place, as before.
 
 ## Sources (researched 2026-12-28; raw responses in `tmp/video-research/`)
 
-- **X: FxTwitter API.** `GET https://api.fxtwitter.com/2/status/<id>` (no username needed) → `status.media.videos[].formats[]` as `{url, bitrate, container, codec}`, plus `status.author.screen_name` and `status.text`. The `video.twimg.com` MP4s need no cookies, aren't signed, and send `Content-Length`. Documented limit: 1000 requests/min per IP. X's own syndication endpoint now returns 403.
-- **Instagram: its own embed page.** `GET https://www.instagram.com/p/<shortcode>/embed/captioned/` with a generic User-Agent (a browser UA gets the login-walled app). `"contextJSON":"…"` is a JSON string holding `gql_data.shortcode_media`, with `video_url`, `is_video`, `owner.username`, `edge_media_to_caption.edges[0].node.text`, and for a carousel `edge_sidecar_to_children.edges[].node`. Reels with licensed music have no `video_url` (`context.copyright_blocked: true`). Verified from a home IP only. **Unverified from Cloudflare's egress IPs**, which Instagram may treat differently.
-  - Fallback: the InstaFix fork `https://eeinstagram.com/videos/<shortcode>/1` → 302 to the CDN MP4, used when the embed page yields nothing. For a music-blocked reel it redirects to the thumbnail, so `Content-Type` is checked. It's third-party and could vanish like ddinstagram.
+- **X: FxTwitter API, else vxTwitter.** `GET https://api.fxtwitter.com/2/status/<id>` (no username needed) → `status.media.videos[].formats[]` as `{url, bitrate, container, codec}`, plus `status.author.screen_name` and `status.text`. The `video.twimg.com` MP4s need no cookies, aren't signed, and send `Content-Length`. Documented limit: 1000 requests/min per IP. Both APIs sit behind Cloudflare: the first live X link got a 403 from fxtwitter, while a probe Worker on Cloudflare's edge got 200s from both minutes later. So a refusal falls back to `GET https://api.vxtwitter.com/i/status/<id>` → `media_extended[]` `{type: video|gif|image, url}`, `user_screen_name`, `text`, and the refusal's first 120 bytes are logged. X's own syndication endpoint returns 403.
+- **Instagram: its own embed page.** `GET https://www.instagram.com/p/<shortcode>/embed/captioned/` with a generic User-Agent (a browser UA gets the login-walled app). `"contextJSON":"…"` is a JSON string holding `gql_data.shortcode_media`, with `video_url`, `is_video`, `display_url`, `owner.username`, `edge_media_to_caption.edges[0].node.text`, and for a carousel `edge_sidecar_to_children.edges[].node`. Reels with licensed music have no `video_url` (`context.copyright_blocked: true`). Works from Cloudflare's egress (verified live 2026-12-28).
+  - Fallback: the InstaFix fork `https://eeinstagram.com/videos/<shortcode>/1` → 302 to the CDN MP4 (or, for a music-blocked reel, its cover), used when the embed page yields nothing. It's third-party and could vanish like ddinstagram.
 - **Not now:** TikTok (tikwm / tnktok work; later), Reddit (split audio needs muxing).
 
 URL shapes: X `x.com|twitter.com|mobile.twitter.com|fixupx.com|fxtwitter.com|vxtwitter.com` `/<user>/status/<id>` and `/i/status/<id>` (also `/i/web/status/<id>`), optionally followed by `/video/<n>` or `/photo/<n>`. Instagram `/(p|reel|reels|tv)/<sc>` and `/<user>/(p|reel)/<sc>`. `instagram.com/share/…` links are resolved by following their redirect.
 
 ## Code
 
-- `src/video.ts` (pure, exact tests): `videoPosts(text, hosts)` finds post links; `fxVideos(json)` and `instagramEmbedVideos(html)` parse the sources into `{author, text, videos: string[]}`; `pickFormat(formats)`; `uploadComment(media)`.
-- `src/handlers.ts`: `replyWithVideos` fetches each source (through `Clients.web`, the non-Slack test seam), downloads under the cap, and uploads with `bot.upload(name, bytes, {channel, threadTs, initialComment, processed: false})`. `processed: false` avoids needing `files:read`; the upload is shared into the thread by `files.completeUploadExternal`.
-- Bot scope `files:write`, in both manifests. The live app needs a reinstall.
+- `src/video.ts` (pure, exact tests): `videoPosts(text, hosts)` finds post links; `fxMedia(json)`, `vxMedia(json)` and `instagramEmbedMedia(html)` parse the sources into `{author, text, media: {kind, url}[]}`; `pickFormat(formats)`; `uploadComment(post)`.
+- `src/handlers.ts`: `replyWithMedia` fetches each source (`postMedia`, through `Clients.web`, the non-Slack test seam) and, per post, downloads each file under the cap and uploads its bytes unshared (`uploadBytes`: `files.getUploadURLExternal`, then a POST to its URL), one file at a time so only one is in memory; then one `files.completeUploadExternal` shares them all into the thread with the comment. Not thrds' `upload`, which shares one file per call (a carousel would be several replies); not `Msg.files` either, which is a post plus an edit. No `files:read` needed.
+- Bot scopes `files:write` and `reactions:write`, in both manifests.
 
 ## Limits
 
-- A Worker's `waitUntil` gets 30 s after the ack. A few-MB clip (API call, download, 3 Slack calls) fits easily; files near the cap on a slow source might not. If that happens, move the job to a Queue consumer (15 min).
-- `SlackClient.upload` buffers the file (128 MB of isolate memory is plenty at 25 MB). Streaming would need a thrds change (noted to that session).
+- A Worker's `waitUntil` gets 30 s after the ack. Live, a 19 MB reel took about 6 s from the post to the reply. Files near the cap on a slow source might not fit; if that happens, move the job to a Queue consumer (15 min).
+- Each file is buffered (128 MB of isolate memory; at most one 25 MB file at a time).
 - The free plan's 10 ms CPU limit: JSON-parsing a ~150 KB embed page and copying a few MB should fit; watch `wrangler tail` for `exceededCpu`.
 
 ## Open
 
-- Does Instagram's embed page answer Cloudflare's IPs? Check with `wrangler tail` on the first live Instagram link.
-- Does an API-uploaded MP4 play inline on desktop and mobile? It should (Slack transcodes uploaded video), but it's unverified.
 - Does a link in a file comment (the sanitize note's clean URL) unfurl? If it does, suppress it.
-- Instagram photos and carousels (enrich's Instagram mirror is dead, so they currently get nothing), and TikTok.
+- The owner's edited message lost its YouTube preview in the live test (the edit landed within a second of the post, before Slack's unfurl): check whether that recurs now that labels are rebuilt.
+- A screenshot of the post (e.g. for X text posts, quote posts) would need a headless browser (Cloudflare Browser Rendering); the quote + media covers most of it.
+- TikTok.

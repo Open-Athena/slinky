@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { fxVideos, instagramEmbedVideos, instagramShortcode, pickFormat, uploadComment, videoPosts } from '../src/video';
+import { fxMedia, instagramEmbedMedia, instagramShortcode, pickFormat, uploadComment, vxMedia, videoPosts } from '../src/video';
 
 const ALL = ['x.com', 'twitter.com', 'instagram.com'];
 
@@ -61,7 +61,7 @@ describe('pickFormat', () => {
   });
 });
 
-describe('fxVideos', () => {
+describe('fxMedia', () => {
   test("a post's author, text, and each video's chosen format", () => {
     const json = {
       code: 200,
@@ -76,20 +76,38 @@ describe('fxVideos', () => {
         },
       },
     };
-    expect(fxVideos(json)).toEqual({
+    expect(fxMedia(json)).toEqual({
       author: 'SpaceX',
       text: 'Mechazilla catches Starship!',
-      videos: ['https://video.twimg.com/720.mp4', 'https://video.twimg.com/gif.mp4'],
+      media: [{ kind: 'video', url: 'https://video.twimg.com/720.mp4' }, { kind: 'video', url: 'https://video.twimg.com/gif.mp4' }],
     });
   });
 
-  test('no videos for a text post; null for an error body', () => {
-    expect([fxVideos({ status: { text: 'hi', author: { screen_name: 'a' } } }), fxVideos({ code: 404, message: 'NOT_FOUND' })])
-      .toEqual([{ author: 'a', text: 'hi', videos: [] }, null]);
+  test('no media for a text post; null for an error body', () => {
+    expect([fxMedia({ status: { text: 'hi', author: { screen_name: 'a' } } }), fxMedia({ code: 404, message: 'NOT_FOUND' })])
+      .toEqual([{ author: 'a', text: 'hi', media: [] }, null]);
   });
 });
 
-describe('instagramEmbedVideos', () => {
+describe('vxMedia', () => {
+  test("a post's videos and GIFs, not its photos; null for an error body", () => {
+    const json = {
+      user_screen_name: 'SouthPark',
+      text: 'South America is all new',
+      media_extended: [
+        { type: 'image', url: 'https://pbs.twimg.com/a.jpg' },
+        { type: 'video', url: 'https://video.twimg.com/v.mp4' },
+        { type: 'gif', url: 'https://video.twimg.com/g.mp4' },
+      ],
+    };
+    expect([vxMedia(json), vxMedia({ error: 'Failed to scan your link!' })]).toEqual([
+      { author: 'SouthPark', text: 'South America is all new', media: [{ kind: 'video', url: 'https://video.twimg.com/v.mp4' }, { kind: 'video', url: 'https://video.twimg.com/g.mp4' }] },
+      null,
+    ]);
+  });
+});
+
+describe('instagramEmbedMedia', () => {
   // The embed page carries its data as a JSON string inside a script's JSON.
   const page = (ctx: unknown) => `<script>s.handle({"require":[["X",null,{"contextJSON":${JSON.stringify(JSON.stringify(ctx))}}]]})</script>`;
   const caption = (text: string) => ({ edges: [{ node: { text } }] });
@@ -97,46 +115,54 @@ describe('instagramEmbedVideos', () => {
   test('a reel', () => {
     const html = page({
       context: { copyright_blocked: false },
-      gql_data: { shortcode_media: { is_video: true, video_url: 'https://cdn/r.mp4', owner: { username: 'porsche' }, edge_media_to_caption: caption('The view') } },
+      gql_data: { shortcode_media: { is_video: true, video_url: 'https://cdn/r.mp4', display_url: 'https://cdn/r.jpg', owner: { username: 'porsche' }, edge_media_to_caption: caption('The view') } },
     });
-    expect(instagramEmbedVideos(html)).toEqual({ author: 'porsche', text: 'The view', videos: ['https://cdn/r.mp4'] });
+    expect(instagramEmbedMedia(html)).toEqual({ author: 'porsche', text: 'The view', media: [{ kind: 'video', url: 'https://cdn/r.mp4' }] });
   });
 
-  test("a carousel's video items, in order", () => {
+  test("a carousel's photos and videos, in order", () => {
     const html = page({
       gql_data: {
         shortcode_media: {
-          owner: { username: 'nasa' },
-          edge_media_to_caption: caption('Launch day'),
+          owner: { username: 'hellgateny' },
+          edge_media_to_caption: caption('Looks like a bike lane is back on the menu.'),
+          display_url: 'https://cdn/cover.jpg',
           edge_sidecar_to_children: { edges: [
-            { node: { is_video: false } },
-            { node: { is_video: true, video_url: 'https://cdn/a.mp4' } },
-            { node: { is_video: true, video_url: 'https://cdn/b.mp4' } },
+            { node: { is_video: false, display_url: 'https://cdn/1.jpg' } },
+            { node: { is_video: true, video_url: 'https://cdn/2.mp4', display_url: 'https://cdn/2.jpg' } },
+            { node: { is_video: false, display_url: 'https://cdn/3.jpg' } },
           ] },
         },
       },
     });
-    expect(instagramEmbedVideos(html)).toEqual({ author: 'nasa', text: 'Launch day', videos: ['https://cdn/a.mp4', 'https://cdn/b.mp4'] });
+    expect(instagramEmbedMedia(html)).toEqual({
+      author: 'hellgateny',
+      text: 'Looks like a bike lane is back on the menu.',
+      media: [{ kind: 'image', url: 'https://cdn/1.jpg' }, { kind: 'video', url: 'https://cdn/2.mp4' }, { kind: 'image', url: 'https://cdn/3.jpg' }],
+    });
   });
 
-  test('no videos for a music-blocked reel; null without post data', () => {
-    const blocked = page({ context: { copyright_blocked: true }, gql_data: { shortcode_media: { is_video: true, owner: { username: 'a' } } } });
-    expect([instagramEmbedVideos(blocked), instagramEmbedVideos('<html>login</html>'), instagramEmbedVideos(page({ gql_data: null }))])
-      .toEqual([{ author: 'a', text: '', videos: [] }, null, null]);
+  test("a music-blocked reel's cover; null without post data", () => {
+    const blocked = page({ context: { copyright_blocked: true }, gql_data: { shortcode_media: { is_video: true, display_url: 'https://cdn/cover.jpg', owner: { username: 'a' } } } });
+    expect([instagramEmbedMedia(blocked), instagramEmbedMedia('<html>login</html>'), instagramEmbedMedia(page({ gql_data: null }))])
+      .toEqual([{ author: 'a', text: '', media: [{ kind: 'image', url: 'https://cdn/cover.jpg' }] }, null, null]);
   });
 });
 
 describe('uploadComment', () => {
-  test('bold handle, escaped and whitespace-collapsed text', () => {
-    expect(uploadComment({ author: 'SpaceX', text: 'Catch &\n<release>' })).toBe('*@SpaceX*: Catch &amp; &lt;release&gt;');
+  test('bold handle, then the text as an escaped quote, line breaks kept and blank runs collapsed', () => {
+    expect(uploadComment({ author: 'SpaceX', text: 'Catch &   <release>\n\n\n\nT+22:31  ' })).toBe('*@SpaceX*\n> Catch &amp; &lt;release&gt;\n>\n> T+22:31');
   });
 
   test('cuts long text at 300 code points', () => {
-    const comment = uploadComment({ author: 'a', text: '🚀'.repeat(400) });
-    expect(comment).toBe(`*@a*: ${'🚀'.repeat(299)}…`);
+    expect(uploadComment({ author: 'a', text: '🚀'.repeat(400) })).toBe(`*@a*\n> ${'🚀'.repeat(299)}…`);
   });
 
-  test('just the text without an author', () => {
-    expect(uploadComment({ author: '', text: 'hi' })).toBe('hi');
+  test('cuts at 6 lines', () => {
+    expect(uploadComment({ author: 'a', text: '1\n2\n3\n4\n5\n6\n7\n8' })).toBe('*@a*\n> 1\n> 2\n> 3\n> 4\n> 5\n> 6…');
+  });
+
+  test('just the quote without an author; just the author without text', () => {
+    expect([uploadComment({ author: '', text: 'hi' }), uploadComment({ author: 'a', text: '' })]).toEqual(['> hi', '*@a*']);
   });
 });

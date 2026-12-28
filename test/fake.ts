@@ -43,13 +43,16 @@ export function recording(routes: Record<string, Route>) {
 // A fake for non-Slack fetches (video sources): a response per URL, every request recorded.
 export function fakeWeb(routes: Record<string, () => Response>) {
   const urls: string[] = [];
-  const fetch = (async (input: RequestInfo | URL) => {
+  const posted: { url: string; body: string }[] = [];
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     urls.push(url);
+    if (init?.method === 'POST') posted.push({ url, body: new TextDecoder().decode(init.body as Uint8Array) });
     const route = routes[url];
     if (!route) throw new Error(`unexpected fetch: ${url}`);
     return route();
   }) as typeof globalThis.fetch;
-  return { fetch, urls: () => urls };
+  // `urls`: every fetch, in order; `posted`: the POSTs (an upload's bytes), bodies as text.
+  return { fetch, urls: () => urls, posted: () => posted };
 }
 

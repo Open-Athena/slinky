@@ -1,6 +1,7 @@
-// Video replies: find X / Instagram post links in a message, and turn each source's response
-// into the MP4 URLs to upload (plus the author and text for the upload's comment). Pure; the
-// fetching and uploading live in handlers.ts. See specs/video-replies.md.
+// Media replies: find X / Instagram post links in a message, and turn each source's response
+// into the files to upload (an X post's videos; an Instagram post's videos and photos) plus
+// the author and text for the upload's comment. Pure; the fetching and uploading live in
+// handlers.ts. See specs/video-replies.md.
 
 import { escape } from '@open-athena/thrds';
 
@@ -9,11 +10,18 @@ export type VideoPost =
   | { platform: 'instagram'; shortcode: string }
   | { platform: 'instagram-share'; url: string }; // `instagram.com/share/…`: resolve its redirect first
 
-export interface PostVideos {
-  author: string;   // handle, without `@`
-  text: string;     // the post's text / caption
-  videos: string[]; // MP4 URLs, in post order
+export interface Media {
+  kind: 'video' | 'image';
+  url: string;
 }
+
+export interface PostMedia {
+  author: string; // handle, without `@`
+  text: string;   // the post's text / caption
+  media: Media[]; // in post order
+}
+
+const video = (url: string): Media => ({ kind: 'video', url });
 
 const X_HOSTS = /^(?:www\.|mobile\.)?(?:x|twitter|fixupx|fxtwitter|vxtwitter)\.com$/i;
 const X_PATH = /^\/(?:[A-Za-z0-9_]{1,15}|i(?:\/web)?)\/status(?:es)?\/(\d{1,20})(?:\/|$)/;
@@ -21,7 +29,7 @@ const IG_HOSTS = /^(?:www\.)?instagram\.com$/i;
 const IG_PATH = /^\/(?:[A-Za-z0-9._]{1,30}\/)?(?:p|reels?|tv)\/([A-Za-z0-9_-]{5,})(?:\/|$)/;
 
 // Post links in a message's text (bare or `<url|label>`), deduped, in order. `hosts` (from
-// VIDEO_HOSTS) gates each platform by its canonical host: `x.com` / `twitter.com` enable X
+// MEDIA_HOSTS) gates each platform by its canonical host: `x.com` / `twitter.com` enable X
 // (mirror hosts included), `instagram.com` enables Instagram.
 export function videoPosts(text: string, hosts: readonly string[]): VideoPost[] {
   const allow = new Set(hosts.map((h) => h.toLowerCase()));
@@ -80,14 +88,30 @@ export function pickFormat(formats: readonly FxFormat[], maxBitrate = 2_500_000)
   return (fits.at(-1) ?? mp4s[0]).url;
 }
 
-// `GET https://api.fxtwitter.com/2/status/<id>` → the post's videos (GIFs are MP4s too).
-export function fxVideos(json: unknown): PostVideos | null {
+// `GET https://api.fxtwitter.com/2/status/<id>` → the post's videos (GIFs are MP4s too). Not
+// its photos: Slack's own preview of an X link shows those.
+export function fxMedia(json: unknown): PostMedia | null {
   const status = (json as { status?: FxStatus } | null)?.status;
   if (!status) return null;
-  const videos = (status.media?.videos ?? [])
+  const media = (status.media?.videos ?? [])
     .map((v) => (v.formats ? pickFormat(v.formats) : null) ?? v.url ?? null)
-    .filter((u): u is string => !!u);
-  return { author: status.author?.screen_name ?? '', text: status.text ?? '', videos };
+    .filter((u): u is string => !!u)
+    .map(video);
+  return { author: status.author?.screen_name ?? '', text: status.text ?? '', media };
+}
+
+// The vxtwitter API (`api.vxtwitter.com/i/status/<id>`), the fallback when fxtwitter refuses
+// (both sit behind Cloudflare, which sometimes blocks a Worker's request): `media_extended`
+// lists each item with one MP4 `url` for a video or GIF.
+export function vxMedia(json: unknown): PostMedia | null {
+  const t = json as { user_screen_name?: string; text?: string; media_extended?: { type?: string; url?: string }[] } | null;
+  if (!t?.user_screen_name) return null;
+  const media = (t.media_extended ?? [])
+    .filter((m) => m.type === 'video' || m.type === 'gif')
+    .map((m) => m.url)
+    .filter((u): u is string => !!u)
+    .map(video);
+  return { author: t.user_screen_name, text: t.text ?? '', media };
 }
 
 interface FxStatus {
@@ -96,11 +120,12 @@ interface FxStatus {
   media?: { videos?: { url?: string; formats?: FxFormat[] }[] };
 }
 
-// Instagram's `/p/<shortcode>/embed/captioned/` page → the post's videos. The data is a JSON
-// string (`"contextJSON":"…"`) holding `gql_data.shortcode_media`. Null when the page has no
-// post data (a login wall, a removed post); `videos: []` for a photo post or a reel whose
-// licensed music blocks embedding (`context.copyright_blocked`).
-export function instagramEmbedVideos(html: string): PostVideos | null {
+// Instagram's `/p/<shortcode>/embed/captioned/` page → the post's media: each video, and each
+// photo (Slack's own preview of an Instagram link is usually a login wall). The data is a JSON
+// string (`"contextJSON":"…"`) holding `gql_data.shortcode_media`. A reel whose licensed music
+// blocks embedding (`context.copyright_blocked`) has no `video_url`: its cover image stands in.
+// Null when the page has no post data (a login wall, a removed post).
+export function instagramEmbedMedia(html: string): PostMedia | null {
   const m = /"contextJSON":("(?:[^"\\]|\\.)*")/.exec(html);
   if (!m) return null;
   let media: IgMedia | undefined;
@@ -114,13 +139,15 @@ export function instagramEmbedVideos(html: string): PostVideos | null {
   return {
     author: media.owner?.username ?? '',
     text: media.edge_media_to_caption?.edges?.[0]?.node?.text ?? '',
-    videos: nodes.filter((n) => n.is_video && n.video_url).map((n) => n.video_url!),
+    media: nodes.flatMap((n): Media[] =>
+      n.is_video && n.video_url ? [video(n.video_url)] : n.display_url ? [{ kind: 'image', url: n.display_url }] : []),
   };
 }
 
 interface IgNode {
   is_video?: boolean;
   video_url?: string;
+  display_url?: string;
 }
 interface IgMedia extends IgNode {
   owner?: { username?: string };
@@ -129,11 +156,23 @@ interface IgMedia extends IgNode {
 }
 
 export const COMMENT_MAX = 300;
+const COMMENT_LINES = 6;
 
-// The upload's comment: `*@author*: text`, escaped for mrkdwn, cut at COMMENT_MAX code points.
-export function uploadComment(post: Pick<PostVideos, 'author' | 'text'>): string {
-  const text = post.text.replace(/\s+/g, ' ').trim();
-  const cut = [...text].length > COMMENT_MAX ? `${[...text].slice(0, COMMENT_MAX - 1).join('').trimEnd()}…` : text;
+// The upload's comment: `*@author*`, then the post's text as a `>` quote (escaped for mrkdwn;
+// runs of blank lines collapsed; cut at COMMENT_LINES lines and COMMENT_MAX code points).
+export function uploadComment(post: Pick<PostMedia, 'author' | 'text'>): string {
+  let lines = post.text.split('\n').map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter((l, i, all) => l || (i > 0 && all[i - 1]));
+  while (lines.at(-1) === '') lines.pop();
+  let cut = lines.length > COMMENT_LINES;
+  lines = lines.slice(0, COMMENT_LINES);
+  let text = lines.join('\n');
+  if ([...text].length > COMMENT_MAX) {
+    text = [...text].slice(0, COMMENT_MAX - 1).join('').trimEnd();
+    cut = true;
+  }
+  if (cut) text = `${text}…`;
   const who = post.author ? `*@${escape(post.author)}*` : '';
-  return [who, escape(cut)].filter(Boolean).join(': ');
+  const quote = text ? escape(text).split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n') : '';
+  return [who, quote].filter(Boolean).join('\n');
 }

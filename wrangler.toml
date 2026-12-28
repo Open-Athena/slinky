@@ -20,13 +20,17 @@ REPLY_PREFIX = "sans tracking: "
 # "true" lets the sanitize reply unfurl its cleaned URL; default suppresses (text, not a card).
 REPLY_UNFURL = "false"
 # Comma-separated hosts to enrich with a better-unfurling mirror link (optional).
-# Leave empty to disable enrichment entirely. (Only X has a live mirror; see src/enrich.ts.)
-ENRICH_HOSTS = "x.com,twitter.com"
-# Upload linked posts' videos into their threads: x.com / twitter.com (X), instagram.com.
-# Empty disables. Needs the bot's files:write scope.
-VIDEO_HOSTS = "x.com,twitter.com,instagram.com"
+# Leave empty to disable enrichment entirely. Off: only X has a live mirror (fixupx), and
+# Slack's own preview of an X link now beats it (src/enrich.ts).
+ENRICH_HOSTS = ""
+# Upload linked posts' media into their threads: x.com / twitter.com (X videos), instagram.com
+# (videos and photos). Empty disables. Needs the bot's files:write scope.
+MEDIA_HOSTS = "x.com,twitter.com,instagram.com"
 # Per-file cap for those uploads, in MB.
-VIDEO_MAX_MB = "25"
+MEDIA_MAX_MB = "25"
+# Reaction on a message while slinky fetches its posts' media (removed after). Empty: none.
+# Needs reactions:write. A custom emoji works too (its name, without colons).
+WORKING_EMOJI = "hourglass_flowing_sand"
 # DM-driven move: preview in the DM and wait for a 👍 before moving.
 # "false" moves immediately (no preview). Default on.
 PREVIEW_BEFORE_SEND = "true"
