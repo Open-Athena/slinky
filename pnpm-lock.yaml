@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@open-athena/thrds':
-        specifier: github:Open-Athena/thrds#9d82618
-        version: https://codeload.github.com/Open-Athena/thrds/tar.gz/9d82618(react@19.3.1)
+        specifier: github:Open-Athena/thrds#a4ea0b2
+        version: https://codeload.github.com/Open-Athena/thrds/tar.gz/a4ea0b2
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^4.20260101.0
@@ -536,12 +536,15 @@ packages:
     cpu: [x64]
     os: [linux]
 
-  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/9d82618':
-    resolution: {tarball: https://codeload.github.com/Open-Athena/thrds/tar.gz/9d82618}
-    version: 0.2.0-dist.627e24b
+  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/a4ea0b2':
+    resolution: {tarball: https://codeload.github.com/Open-Athena/thrds/tar.gz/a4ea0b2}
+    version: 0.2.0-dist.1dea235
     engines: {node: '>=18'}
     peerDependencies:
       react: '>=18'
+    peerDependenciesMeta:
+      react:
+        optional: true
 
   '@poppinss/colors@4.1.6':
     resolution: {integrity: sha512-H9xkIdFswbS8n1d6vmRd8+c10t2Qe+rZITbbDHHkQixH5+2x1FDGmi/0K+WgWiqQFKPSlIYB7jlH6Kpfn6Fleg==}
@@ -825,10 +828,6 @@ packages:
   postcss@8.5.28:
     resolution: {integrity: sha512-RRuzqDtt5Y9h3quz5hWhK+TPnsmVs6WwSU6LkJMeY4HstUEDuYTG8UJSdawMRzmzAtV+KEoG8N3Qg2qLy5vM/A==}
     engines: {node: ^10 || ^12 || >=14}
-
-  react@19.3.1:
-    resolution: {integrity: sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==}
-    engines: {node: '>=0.10.0'}
 
   rollup@4.63.3:
     resolution: {integrity: sha512-1i2XreiAoMMXuPGD6Msj2xWrMMkHojNRKivInxGQcg7/1KuPuYlfUutLyh4drnOxUTHX9cHI4wFoat8D/NKaBw==}
@@ -1304,9 +1303,8 @@ snapshots:
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
 
-  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/9d82618(react@19.3.1)':
+  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/a4ea0b2':
     dependencies:
-      react: 19.3.1
       yaml: 2.9.1
 
   '@poppinss/colors@4.1.6':
@@ -1576,8 +1574,6 @@ snapshots:
       nanoid: 3.3.19
       picocolors: 1.1.1
       source-map-js: 1.2.1
-
-  react@19.3.1: {}
 
   rollup@4.63.3:
     dependencies:

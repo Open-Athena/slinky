@@ -122,6 +122,7 @@ Work against the pinned dist SHA; `@open-athena/thrds@^0.2.0` on npm comes only 
 
 - **Step 0** — baseline committed.
 - **Step 1** — pinned `github:Open-Athena/thrds#9d82618` (`ts-dist` = `0.2.0-dist.627e24b`, 2026-12-28).
+  - Repinned to `#a4ea0b2` (`0.2.0-dist.1dea235`, 2026-12-28): no API changes for slinky; `react` (an optional peer) is no longer installed. Its streaming `upload` (`{ stream, length }`) isn't used: slinky uploads with its own `uploadBytes`, since `upload` shares one file per call and a carousel should be one reply.
 - **Step 2** — done, with these departures from the plan above (the toolkit gaps it worked around are fixed):
   - One bot client, not `bot` + `botUnfurl`: unfurls are per message (`Msg.unfurl`). `clients(env)` sets `stamp: false` client-wide, so no slinky post carries `thrds` metadata.
   - The move re-post passes `unfurl: {}`, which sends no unfurl flags: Slack's defaults, as before. The "Unfurls" risk below doesn't apply.
