@@ -100,7 +100,7 @@ How it works (each point verified live): passing `attachments` replaces the card
 Slack live-verifies the Events request URL the moment it's set, so the app and the Worker have to come up in a specific order (create bare → deploy → wire URL):
 
 1. **Create a bare app** from [`manifest.create.yml`](manifest.create.yml) (api.slack.com/apps → "From an app manifest" → pick the workspace). It has no request URL, so nothing needs to be live yet. **Install** it; from *OAuth & Permissions* grab the **Bot** (`xoxb`) and **User** (`xoxp`) tokens, and from *Basic Information* the **Signing Secret**. (The manifest enables *App Home → Messages Tab* with messaging allowed, so you can DM slinky.)
-2. **KV** (only for the move preview flow):
+2. **Worker config**: `cp wrangler.example.toml wrangler.toml` (untracked) and fill in the Cloudflare account id, the custom domain (`slinky.<org-domain>`) and `OWNER_USER_ID`. Then KV (for the move preview flow):
 
    ```bash
    wrangler kv namespace create PENDING   # paste the printed id into wrangler.toml
@@ -110,17 +110,17 @@ Slack live-verifies the Events request URL the moment it's set, so the app and t
 
    ```bash
    pnpm install
-   # config in wrangler.toml [vars]: OWNER_USER_ID (your Uxxxx, per-workspace!), SANITIZE_MODE, …
+   # other config in wrangler.toml [vars]: SANITIZE_MODE, MEDIA_HOSTS, …
    wrangler secret put SLACK_SIGNING_SECRET
    wrangler secret put SLACK_USER_TOKEN
    wrangler secret put SLACK_BOT_TOKEN     # replies / enrich / previews / nudge + move
    pnpm run deploy                         # note the printed Worker URL (bare `pnpm deploy` is pnpm's own command)
    ```
 
-4. **Wire the URL**: on the app's *App Manifest* tab, paste [`manifest.yml`](manifest.yml) with every `WORKER_URL` replaced by your deployed origin (e.g. `slinky.<subdomain>.workers.dev`). Saving it sets the Events + Interactivity request URLs (one Worker endpoint serves both) and adds the ⋯-menu shortcuts; Slack sends the one-time `url_verification` challenge to the now-live Worker, which echoes it. **Reinstall** if prompted (new scopes/events).
+4. **Wire the URL**: on the app's *App Manifest* tab, paste [`manifest.yml`](manifest.yml) with every `WORKER_URL` replaced by your deployed origin (e.g. `slinky.<org-domain>`). Saving it sets the Events + Interactivity request URLs (one Worker endpoint serves both) and adds the ⋯-menu shortcuts; Slack sends the one-time `url_verification` challenge to the now-live Worker, which echoes it. **Reinstall** if prompted (new scopes/events).
 5. **Add the app** to each channel you want covered (Slack only sends events for channels the app is in).
 
-For a second workspace (e.g. OA), repeat with its own app + a `wrangler` env (`wrangler deploy -e oa`) — separate tokens, signing secret, and `OWNER_USER_ID`.
+Each workspace gets its own app and Worker, from its own checkout of this repo: its own `wrangler.toml`, and an `.envrc` with a `CLOUDFLARE_API_TOKEN` for that org's Cloudflare account. Separate tokens, signing secret, and `OWNER_USER_ID`.
 
 ## Config (`wrangler.toml` `[vars]`)
 

@@ -1,4 +1,8 @@
+# One org's slinky: copy to wrangler.toml (untracked: each org's checkout keeps its own) and fill in the <…>s.
+# Auth: that checkout's `.envrc` sets CLOUDFLARE_API_TOKEN (Workers Scripts, KV, the zone's Workers Routes).
 name = "slinky"
+account_id = "<cloudflare-account-id>"
+routes = [{ pattern = "slinky.<org-domain>", custom_domain = true }]
 main = "src/index.ts"
 compatibility_date = "2026-09-15"
 
@@ -9,7 +13,7 @@ port = 8931
 [vars]
 # The app owner's Slack user id (Uxxxx, per workspace): whose own messages get edited in
 # place, and who may drive the move/strip commands (shortcuts, DM).
-OWNER_USER_ID = "U02LFPXLKR9"
+OWNER_USER_ID = "<Uxxxx>"
 # How the passive sanitizer acts: edit | reply | both (default: both).
 #   edit  — chat.update the owner's own message in place (needs SLACK_USER_TOKEN)
 #   reply — threaded `(sans tracking: …)` note on anyone's message (needs SLACK_BOT_TOKEN)
@@ -37,7 +41,7 @@ PREVIEW_BEFORE_SEND = "true"
 # How long a pending preview waits for a 👍/👎 before it auto-expires (seconds; KV TTL).
 PREVIEW_TTL_SEC = "3600"
 # Thread-reply nudge: reaction shortcode that triggers a DM to the message's author.
-# 🧵 = "thread" (HCCS); OA uses its custom "redthread". Empty ⇒ nudging disabled.
+# e.g. "thread" (🧵), or a custom emoji only slinky uses, so nobody triggers it by accident. Empty ⇒ nudging disabled.
 NUDGE_EMOJI = ""
 # Comma-sep user ids allowed to trigger nudges. Empty ⇒ just OWNER_USER_ID.
 NUDGERS = ""
@@ -50,7 +54,7 @@ NUDGE_IMAGE_URLS = ""
 # Create with: wrangler kv namespace create PENDING  (then paste the id below).
 [[kv_namespaces]]
 binding = "PENDING"
-id = "bf130a64f94044a1be874df074252b45"
+id = "<kv-namespace-id>"
 
 # Secrets — set with `wrangler secret put <NAME>` (never in this file):
 #   SLACK_SIGNING_SECRET  — verifies incoming Events API requests

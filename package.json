@@ -2,8 +2,9 @@
   "name": "slinky",
   "version": "0.0.1",
   "private": true,
-  "description": "Slack link-sanitizer + poor-embed enricher (Cloudflare Worker on the Events API)",
+  "description": "Slack bot: strips tracking params from links, posts X / Instagram media into threads, moves messages into threads (Cloudflare Worker)",
   "license": "MIT",
+  "repository": "github:Open-Athena/slinky",
   "type": "module",
   "devPort": 8931,
   "scripts": {
