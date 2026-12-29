@@ -3,6 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "description": "Slack link-sanitizer + poor-embed enricher (Cloudflare Worker on the Events API)",
+  "license": "MIT",
   "type": "module",
   "devPort": 8931,
   "scripts": {
