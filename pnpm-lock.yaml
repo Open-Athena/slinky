@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@open-athena/thrds':
-        specifier: github:Open-Athena/thrds#b200115
-        version: https://codeload.github.com/Open-Athena/thrds/tar.gz/b200115
+        specifier: ^0.2.0
+        version: 0.2.0
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^4.20260101.0
@@ -536,10 +536,9 @@ packages:
     cpu: [x64]
     os: [linux]
 
-  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/b200115':
-    resolution: {tarball: https://codeload.github.com/Open-Athena/thrds/tar.gz/b200115}
-    version: 0.2.0-dist.71d8b39
-    engines: {node: '>=18'}
+  '@open-athena/thrds@0.2.0':
+    resolution: {integrity: sha512-ZemPwytHRvVwSdB79bS3Y1MB6K1pWg70r0fZtYamDSZc+a41WnKpJNv+7PeRc751CvjNOlLG8SPcO+GX8KZP0g==}
+    engines: {node: '>=22'}
     peerDependencies:
       react: '>=18'
     peerDependenciesMeta:
@@ -1303,7 +1302,7 @@ snapshots:
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
 
-  '@open-athena/thrds@https://codeload.github.com/Open-Athena/thrds/tar.gz/b200115':
+  '@open-athena/thrds@0.2.0':
     dependencies:
       yaml: 2.9.1
 
