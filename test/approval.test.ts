@@ -64,13 +64,19 @@ describe('the card', () => {
     expect(describeReply({ note: null, posts: [], enrich: 'https://fixupx.com/a/status/1' })).toEqual('a better-preview link');
   });
 
-  it('says where the message is, who posted it, and quotes it', () => {
+  it("says where the message is and who posted it, and links it (Slack's unfurl shows it)", () => {
     expect(cardText(target, reel, 'https://hccs.slack.com/archives/C0CH/p7000007')).toEqual(
       '<#C0CH> · <@U0ANN> · <https://hccs.slack.com/archives/C0CH/p7000007|message>\n'
+      + "_Would reply with the linked post's video or photos, and the link without tracking params._",
+    );
+  });
+
+  it('quotes the message without a permalink', () => {
+    expect(cardText({ ...target, user: undefined }, reel, null)).toEqual(
+      '<#C0CH>\n'
       + '> lol https://www.instagram.com/reel/DhNg41FOW03/?hvrq=x\n'
       + "_Would reply with the linked post's video or photos, and the link without tracking params._",
     );
-    expect(cardText({ ...target, user: undefined }, reel, null).split('\n')[0]).toEqual('<#C0CH>');
     expect(cardFallback(target)).toEqual("Reply to <@U0ANN>'s message in <#C0CH>?");
   });
 

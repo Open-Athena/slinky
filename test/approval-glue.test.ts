@@ -27,7 +27,7 @@ const target = { user: 'U0ANN', text: tracked, channel: 'C0CH', ts: '7.000007', 
 const reply = { note, posts: [], enrich: null };
 const key = 'approval:C0CH:7.000007';
 const permalink = 'https://hccs.slack.com/archives/C0CH/p7000007';
-const text = `<#C0CH> · <@U0ANN> · <${permalink}|message>\n> ${tracked}\n_Would reply with the link without its tracking params._`;
+const text = `<#C0CH> · <@U0ANN> · <${permalink}|message>\n_Would reply with the link without its tracking params._`;
 const fallback = "Reply to <@U0ANN>'s message in <#C0CH>?";
 const job: Job = { target, reply, text };
 const WEEK = 7 * 86_400;
@@ -197,7 +197,7 @@ describe('backfill', () => {
     const bobKey = 'approval:C0CH:1.000000';
     const bob = { user: 'U0BOB', text: tracked2, channel: 'C0CH', ts: '1.000000', thread: '1.000000' };
     const bobReply = { note: '(sans tracking: https://example.com/b)', posts: [], enrich: null };
-    const bobText = `<#C0CH> · <@U0BOB> · <https://hccs.slack.com/archives/C0CH/p1000000|message>\n> ${tracked2}\n_Would reply with the link without its tracking params._`;
+    const bobText = `<#C0CH> · <@U0BOB> · <https://hccs.slack.com/archives/C0CH/p1000000|message>\n_Would reply with the link without its tracking params._`;
     expect(calls()).toEqual([
       { as: 'bot', http: 'POST', method: 'conversations.join', body: { channel: 'C0CH' } },
       { as: 'bot', http: 'GET', method: 'conversations.history', body: { channel: 'C0CH', oldest: '1', limit: '200' } },

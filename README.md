@@ -59,7 +59,7 @@ A link to a host in `ENRICH_HOSTS` gets a threaded bot reply with a mirror URL t
 
 ### Approval (optional)
 
-With `APPROVAL_CHANNEL` set to a private channel's id (slinky must be in it: `/invite @Slinky`), slinky asks there before replying to anyone else's message. Each card shows the channel, poster, a link to the message and the message quoted (its links unfurled, as they look in its channel), with **Post reply** / **Skip** buttons; the reply it would post (videos, photos, the sans-tracking note) appears in the card's thread, exactly as it would be posted. Anyone in the channel decides, by button or by reacting ✅ / 👍 (post) or ❌ / 👎 (skip) on the card, which then says who decided. A card waits `APPROVAL_TTL_SEC` (default 7 days).
+With `APPROVAL_CHANNEL` set to a private channel's id (slinky must be in it: `/invite @Slinky`), slinky asks there before replying to anyone else's message. Each card shows the channel, poster and a link to the message, which Slack unfurls into the message as it looks in its channel (link previews included, and only for those who can see that channel), with **Post reply** / **Skip** buttons; the reply it would post (videos, photos, the sans-tracking note) appears in the card's thread, exactly as it would be posted. Anyone in the channel decides, by button or by reacting ✅ / 👍 (post) or ❌ / 👎 (skip) on the card, which then says who decided. A card waits `APPROVAL_TTL_SEC` (default 7 days).
 
 Not gated: the owner's own messages, channels in `AUTO_CHANNELS` (e.g. a test channel), and what the owner or anyone else explicitly asks for (the ⋯ shortcut, a pasted link, a request). Every reply posted is remembered for 30 days, so a message is never asked about or replied to twice.
 

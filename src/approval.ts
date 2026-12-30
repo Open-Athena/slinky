@@ -79,12 +79,15 @@ export function describeReply(r: Reply): string {
   return 'a better-preview link';
 }
 
-// The card's text: where the message is, who posted it, the message quoted, what slinky would
-// reply with.
+// The card's text: where the message is, who posted it, a link to it, and what slinky would
+// reply with. The card is posted with unfurling on, so Slack shows the linked message as it looks
+// in its channel (its own link previews included), and only to those who can see that channel.
+// Without a permalink, the message is quoted instead.
 export function cardText(t: Target, reply: Reply, permalink: string | null): string {
   const where = [`<#${t.channel}>`, t.user ? `<@${t.user}>` : null, permalink ? `<${permalink}|message>` : null]
     .filter(Boolean).join(' · ');
-  return `${where}\n${quote(t.text)}\n_Would reply with ${describeReply(reply)}._`;
+  const would = `_Would reply with ${describeReply(reply)}._`;
+  return permalink ? `${where}\n${would}` : `${where}\n${quote(t.text)}\n${would}`;
 }
 
 // The card's notification text.
