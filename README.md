@@ -99,7 +99,7 @@ How it works (each point verified live): passing `attachments` replaces the card
 
 Slack live-verifies the Events request URL the moment it's set, so the app and the Worker have to come up in a specific order (create bare → deploy → wire URL):
 
-1. **Create a bare app** from [`manifest.create.yml`](manifest.create.yml) (api.slack.com/apps → "From an app manifest" → pick the workspace). It has no request URL, so nothing needs to be live yet. **Install** it; from *OAuth & Permissions* grab the **Bot** (`xoxb`) and **User** (`xoxp`) tokens, and from *Basic Information* the **Signing Secret**. (The manifest enables *App Home → Messages Tab* with messaging allowed, so you can DM slinky.)
+1. **Create a bare app** from [`manifest.create.yml`](manifest.create.yml) (api.slack.com/apps → "From an app manifest" → pick the workspace). It has no request URL, so nothing needs to be live yet. **Install** it; from *OAuth & Permissions* grab the **Bot** (`xoxb`) and **User** (`xoxp`) tokens, and from *Basic Information* the **Signing Secret**. (The manifest enables *App Home → Messages Tab* with messaging allowed, so you can DM slinky.) On *Basic Information → Display Information*, upload [`assets/icon.png`](assets/icon.png) as the app icon (it's also the bot's avatar).
 2. **Worker config**: `cp wrangler.example.toml wrangler.toml` (untracked) and fill in the Cloudflare account id, the custom domain (`slinky.<org-domain>`) and `OWNER_USER_ID`. Then KV (for the move preview flow):
 
    ```bash
