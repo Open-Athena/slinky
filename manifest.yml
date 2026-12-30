@@ -11,7 +11,16 @@
 # interactivity power the ⋯-menu shortcuts.
 display_information:
   name: Slinky
-  description: Keeps Slack links clean and threads tidy.
+  description: "Alpha, by Ryan Williams: posts X / Instagram videos into threads, strips tracking params from links. github.com/Open-Athena/slinky"
+  long_description: |
+    Slinky is an early, work-in-progress bot, written and run by Ryan Williams. Expect rough edges, and tell Ryan when it misbehaves.
+
+    In channels it has been added to, it:
+    • posts the video or photos from a linked X or Instagram post into the message's thread, so they play right in Slack;
+    • strips tracking params (utm_*, fbclid, Instagram's igsh, …) from links, replying with the clean link;
+    • unrolls a message when anyone asks: mention @Slinky in it or in its thread.
+
+    It only sees channels it's a member of. Code and docs (MIT): https://github.com/Open-Athena/slinky
   background_color: "#1b1b1d"
 
 features:
