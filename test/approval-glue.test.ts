@@ -212,6 +212,19 @@ describe('backfill', () => {
     expect(entries()[bobKey]).toEqual({ value: { target: bob, reply: bobReply, text: bobText }, ttl: WEEK });
   });
 
+  it("skips a linked post whose thread already has someone's upload", async () => {
+    const { kv } = fakeKV();
+    const e = { ...base, APPROVAL_CHANNEL: 'C0ADMIN', PENDING: kv, MEDIA_HOSTS: 'x.com' } as Env;
+    const { c, calls } = slack({
+      'conversations.join': ok({ channel: { id: 'C0CH' } }),
+      'conversations.history': ok({ messages: [{ ts: '1.000000', user: 'U0PAT', text: 'https://x.com/a/status/1', reply_count: 1 }] }),
+      'auth.test': ok({ user_id: 'U0SLINKY', bot_id: 'B0SLINKY' }),
+      'conversations.replies': ok({ messages: [{ ts: '1.000000', user: 'U0PAT' }, { ts: '1.000001', user: 'U0OWNER', files: [{ id: 'F1' }] }] }),
+    }, e);
+    expect(await backfill('C0CH', 1, e, c)).toEqual('🤷 nothing new to ask about in <#C0CH>\nskipped 1 already unrolled (a reply in its thread has a file)');
+    expect(calls().map((x) => x.method)).toEqual(['conversations.join', 'conversations.history', 'auth.test', 'conversations.replies']);
+  });
+
   it('needs an approval channel', async () => {
     const { c } = slack({}, base);
     expect(await backfill('C0CH', 1, base, c)).toEqual('⚠️ backfill needs APPROVAL_CHANNEL (and the PENDING KV), to ask before replying');

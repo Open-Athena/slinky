@@ -49,3 +49,8 @@ URL shapes: X `x.com|twitter.com|mobile.twitter.com|fixupx.com|fxtwitter.com|vxt
 
 - A screenshot of the post (e.g. for X text posts, quote posts) would need a headless browser (Cloudflare Browser Rendering); the quote + media covers most of it.
 - TikTok.
+
+## YouTube community posts (added 2026-12-29)
+
+Slack's preview of a `youtube.com/post/<id>` link shows the post's text but not its image, which is usually the point (e.g. a meme). With `youtube.com` in `MEDIA_HOSTS`, slinky uploads the post's images with its author and text, like an Instagram post. The post page (`GET https://www.youtube.com/post/<id>`, a plain fetch) embeds `var ytInitialData = {…};`, whose `backstagePostRenderer` has `authorText` (with the `/@handle` in its `canonicalBaseUrl`), `contentText.runs`, and `backstageAttachment`: a `backstageImageRenderer` (one image) or `postMultiImageRenderer.images[]`, each with `image.thumbnails[]` up to full size (1080 wide, PNG). A video or poll attachment has no images. Channel `/community?lb=<id>` links name the same posts.
+

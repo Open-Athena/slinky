@@ -8,7 +8,8 @@ import { escape } from '@open-athena/thrds';
 export type VideoPost =
   | { platform: 'x'; id: string }
   | { platform: 'instagram'; shortcode: string }
-  | { platform: 'instagram-share'; url: string }; // `instagram.com/share/…`: resolve its redirect first
+  | { platform: 'instagram-share'; url: string } // `instagram.com/share/…`: resolve its redirect first
+  | { platform: 'youtube-post'; id: string };     // a YouTube community post (`youtube.com/post/<id>`)
 
 export interface Media {
   kind: 'video' | 'image';
@@ -31,14 +32,25 @@ const X_HOSTS = /^(?:www\.|mobile\.)?(?:x|twitter|fixupx|fxtwitter|vxtwitter)\.c
 const X_PATH = /^\/(?:[A-Za-z0-9_]{1,15}|i(?:\/web)?)\/status(?:es)?\/(\d{1,20})(?:\/|$)/;
 const IG_HOSTS = /^(?:www\.)?instagram\.com$/i;
 const IG_PATH = /^\/(?:[A-Za-z0-9._]{1,30}\/)?(?:p|reels?|tv)\/([A-Za-z0-9_-]{5,})(?:\/|$)/;
+const YT_HOSTS = /^(?:www\.|m\.)?youtube\.com$/i;
+const YT_POST_ID = /^Ug[A-Za-z0-9_-]{10,}$/;
+
+// A YouTube community post's id: `/post/<id>`, or a channel's `/community?lb=<id>`.
+function youtubePostId(u: URL): string | null {
+  const m = /^\/post\/([^/]+)\/?$/.exec(u.pathname);
+  const id = m ? m[1] : /\/community\/?$/.test(u.pathname) ? u.searchParams.get('lb') : null;
+  return id && YT_POST_ID.test(id) ? id : null;
+}
 
 // Post links in a message's text (bare or `<url|label>`), deduped, in order. `hosts` (from
 // MEDIA_HOSTS) gates each platform by its canonical host: `x.com` / `twitter.com` enable X
-// (mirror hosts included), `instagram.com` enables Instagram.
+// (mirror hosts included), `instagram.com` enables Instagram, `youtube.com` enables YouTube
+// community posts (whose Slack preview shows only their text).
 export function videoPosts(text: string, hosts: readonly string[]): VideoPost[] {
   const allow = new Set(hosts.map((h) => h.toLowerCase()));
   const xOn = allow.has('x.com') || allow.has('twitter.com');
   const igOn = allow.has('instagram.com');
+  const ytOn = allow.has('youtube.com');
   const out: VideoPost[] = [];
   const seen = new Set<string>();
   for (const raw of text.match(/https?:\/\/[^\s<>|]+/g) ?? []) {
@@ -57,6 +69,9 @@ export function videoPosts(text: string, hosts: readonly string[]): VideoPost[] 
       const m = IG_PATH.exec(u.pathname);
       if (u.pathname.startsWith('/share/')) post = { platform: 'instagram-share', url: `https://www.instagram.com${u.pathname}` };
       else if (m) post = { platform: 'instagram', shortcode: m[1] };
+    } else if (ytOn && YT_HOSTS.test(u.hostname)) {
+      const id = youtubePostId(u);
+      if (id) post = { platform: 'youtube-post', id };
     }
     if (!post) continue;
     const key = JSON.stringify(post);
@@ -168,6 +183,60 @@ interface IgMedia extends IgNode {
 
 export const COMMENT_MAX = 300;
 const COMMENT_LINES = 6;
+
+// A YouTube community post's page → its author, text and images (a multi-image post's in
+// order; each at its largest size). The data is the page's `ytInitialData` JSON, which holds a
+// `backstagePostRenderer`. A post whose attachment is a video or a poll has no images. Null
+// when the page has no post data (a consent page, a removed post).
+export function youtubePostMedia(html: string): PostMedia | null {
+  const m = /var ytInitialData = (\{.*?\});<\/script>/s.exec(html);
+  if (!m) return null;
+  let post: YtPost | undefined;
+  try {
+    post = findKey(JSON.parse(m[1]), 'backstagePostRenderer') as YtPost | undefined;
+  } catch {
+    return null;
+  }
+  if (!post) return null;
+  const run = post.authorText?.runs?.[0];
+  const base = run?.navigationEndpoint?.browseEndpoint?.canonicalBaseUrl ?? post.authorEndpoint?.browseEndpoint?.canonicalBaseUrl ?? '';
+  const handle = /^\/@([^/]+)$/.exec(base)?.[1];
+  const author = handle ?? run?.text ?? '';
+  const att = post.backstageAttachment;
+  const images = att?.backstageImageRenderer ? [att.backstageImageRenderer]
+    : (att?.postMultiImageRenderer?.images ?? []).map((i) => i.backstageImageRenderer).filter((i): i is YtImage => !!i);
+  return {
+    author,
+    ...(base ? { profile: `https://www.youtube.com${base}` } : {}),
+    text: (post.contentText?.runs ?? []).map((r) => r.text ?? '').join(''),
+    media: images.flatMap((i): Media[] => {
+      const thumbs = i.image?.thumbnails ?? [];
+      const big = thumbs.reduce<YtThumb | null>((a, t) => (!a || (t.width ?? 0) > (a.width ?? 0) ? t : a), null);
+      return big?.url ? [{ kind: 'image', url: big.url.startsWith('//') ? `https:${big.url}` : big.url }] : [];
+    }),
+  };
+}
+
+// The first value under `key`, depth-first.
+function findKey(o: unknown, key: string): unknown {
+  if (!o || typeof o !== 'object') return undefined;
+  for (const [k, v] of Object.entries(o)) {
+    if (k === key) return v;
+    const found = findKey(v, key);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+interface YtThumb { url?: string; width?: number }
+interface YtImage { image?: { thumbnails?: YtThumb[] } }
+interface YtEndpoint { browseEndpoint?: { canonicalBaseUrl?: string } }
+interface YtPost {
+  authorText?: { runs?: { text?: string; navigationEndpoint?: YtEndpoint }[] };
+  authorEndpoint?: YtEndpoint;
+  contentText?: { runs?: { text?: string }[] };
+  backstageAttachment?: { backstageImageRenderer?: YtImage; postMultiImageRenderer?: { images?: { backstageImageRenderer?: YtImage }[] } };
+}
 
 export const WITHHELD_NOTE = "_Only the reel's cover: Instagram doesn't share this reel's video (it has licensed music)._";
 

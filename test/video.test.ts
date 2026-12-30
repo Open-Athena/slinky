@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { fxMedia, instagramEmbedMedia, instagramShortcode, pickFormat, uploadComment, vxMedia, videoPosts } from '../src/video';
+import { fxMedia, instagramEmbedMedia, instagramShortcode, pickFormat, uploadComment, vxMedia, videoPosts, youtubePostMedia } from '../src/video';
 
 const ALL = ['x.com', 'twitter.com', 'instagram.com'];
 
@@ -31,6 +31,54 @@ describe('videoPosts', () => {
       [{ platform: 'instagram', shortcode: 'ABCDEF' }],
       [],
     ]);
+  });
+});
+
+describe('videoPosts: YouTube community posts', () => {
+  const id = 'UgkxfQr5k4tqwSqPiIk_3SjdEXog4KRqiITQ';
+  test('finds /post/<id> and /community?lb=<id> links when youtube.com is a media host', () => {
+    const text = [
+      `<https://youtube.com/post/${id}?is=cNHobem6vY4pU8dw|https://youtube.com/post/${id}?is=cNHobem6vY4pU8dw>`,
+      `https://www.youtube.com/channel/UCwxjIH1lzHfjza2FglMPYeA/community?lb=UgwOtherPost12345`,
+      `https://m.youtube.com/post/${id}`,
+      'https://youtu.be/0Z_4-0uDMaE?is=k5csurg04_SJiyOJ',
+      'https://www.youtube.com/watch?v=0Z_4-0uDMaE',
+      'https://www.youtube.com/post/not-a-post',
+    ].join('\n');
+    expect(videoPosts(text, [...ALL, 'youtube.com'])).toEqual([
+      { platform: 'youtube-post', id },
+      { platform: 'youtube-post', id: 'UgwOtherPost12345' },
+    ]);
+    expect(videoPosts(text, ALL)).toEqual([]);
+  });
+});
+
+describe('youtubePostMedia', () => {
+  const page = (post: unknown) =>
+    `<html><script nonce="x">var ytInitialData = ${JSON.stringify({ contents: { twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: { content: { sectionListRenderer: { contents: [{ itemSectionRenderer: { contents: [{ backstagePostThreadRenderer: { post: { backstagePostRenderer: post } } }] } }] } } } }] } } })};</script><script>var other = {};</script></html>`;
+  const author = {
+    authorText: { runs: [{ text: 'Cities of Lions', navigationEndpoint: { browseEndpoint: { canonicalBaseUrl: '/@CitiesofLions' } } }] },
+    contentText: { runs: [{ text: 'Gingerbread sprawl? Naughty 👎\n\n' }, { text: 'Gingerbread gentle density? Nice 👍' }] },
+  };
+  const image = (n: string) => ({ image: { thumbnails: [{ url: `https://yt3.ggpht.com/${n}=s288`, width: 230 }, { url: `https://yt3.ggpht.com/${n}=s1080`, width: 1080 }, { url: `//yt3.ggpht.com/${n}=s640`, width: 512 }] } });
+
+  test("a post's author (its handle), text, and image at its largest size", () => {
+    expect(youtubePostMedia(page({ ...author, backstageAttachment: { backstageImageRenderer: image('a') } }))).toEqual({
+      author: 'CitiesofLions',
+      profile: 'https://www.youtube.com/@CitiesofLions',
+      text: 'Gingerbread sprawl? Naughty 👎\n\nGingerbread gentle density? Nice 👍',
+      media: [{ kind: 'image', url: 'https://yt3.ggpht.com/a=s1080' }],
+    });
+  });
+
+  test("a multi-image post's images in order; none for a poll or video; null without post data", () => {
+    const multi = { ...author, backstageAttachment: { postMultiImageRenderer: { images: [{ backstageImageRenderer: image('a') }, { backstageImageRenderer: image('b') }] } } };
+    expect(youtubePostMedia(page(multi))?.media).toEqual([
+      { kind: 'image', url: 'https://yt3.ggpht.com/a=s1080' },
+      { kind: 'image', url: 'https://yt3.ggpht.com/b=s1080' },
+    ]);
+    expect(youtubePostMedia(page({ ...author, backstageAttachment: { pollRenderer: {} } }))?.media).toEqual([]);
+    expect([youtubePostMedia('<html>Before you continue to YouTube</html>'), youtubePostMedia(page(undefined))]).toEqual([null, null]);
   });
 });
 

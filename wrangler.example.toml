@@ -29,7 +29,7 @@ REPLY_UNFURL = "false"
 ENRICH_HOSTS = ""
 # Upload linked posts' media into their threads: x.com / twitter.com (X videos), instagram.com
 # (videos and photos). Empty disables. Needs the bot's files:write scope.
-MEDIA_HOSTS = "x.com,twitter.com,instagram.com"
+MEDIA_HOSTS = "x.com,twitter.com,instagram.com,youtube.com"
 # Per-file cap for those uploads, in MB.
 MEDIA_MAX_MB = "25"
 # Reaction on a message while slinky fetches its posts' media (removed after). Empty: none.

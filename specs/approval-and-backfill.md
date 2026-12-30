@@ -44,7 +44,7 @@ A DM to slinky from the owner: `backfill #channel [7d | 2026-12-01]` (default 7 
 
 1. joins the channel if it's public and slinky isn't in it (a private one needs `/invite @Slinky`);
 2. reads its history since then (`conversations.history`, top-level messages);
-3. keeps messages with something to reply with (a linked X / Instagram post, or tracking params). It skips bots, messages already asked about, and messages slinky already replied to (it checks the threads of messages that have replies);
+3. keeps messages with something to reply with (a linked X / Instagram post, or tracking params). It skips bots, messages already asked about, messages slinky already replied to, and linked posts someone already unrolled by hand (it checks the threads of messages that have replies: a reply from slinky, or for a linked post, any reply with a file);
 4. posts a card for each, oldest first, up to `BACKFILL_MAX` (default 15). Then it DMs back what it did, and how many remain. Sending the same command again continues, since the cards already posted are marked as asked.
 
 Backfill always goes through approval, whatever `AUTO_CHANNELS` says, and needs `APPROVAL_CHANNEL`.

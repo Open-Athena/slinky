@@ -42,9 +42,10 @@ Slack only plays video inline for a few providers (YouTube, Vimeo, …): an X li
 
 - **X**: videos only (Slack's own preview shows the photos), via the [FxTwitter API][fxtwitter], else the [vxTwitter API][vxtwitter] (each sometimes answers a Worker with a Cloudflare block page); the ≈720p MP4 (the highest bitrate ≤ 2.5 Mbps), not the 4K one.
 - **Instagram**: videos and photos (a carousel's items in order), via the post's own embed page (`/p/<code>/embed/captioned/`), falling back to the InstaFix mirror `eeinstagram.com`. A reel with licensed music can't be embedded: its cover photo stands in, and the comment says the video was withheld. (Instagram serves that video only to a logged-out session that passes for a browser, so slinky doesn't try.) `instagram.com/share/…` links are resolved first.
+- **YouTube community posts** (`youtube.com/post/<id>`, a channel's `/community?lb=<id>`): their images (a multi-image post's in order, each at full size), from the post page's `ytInitialData`. Slack's own preview of such a post shows only its text. YouTube videos aren't touched: Slack's preview plays them.
 - One reply per post, at most 4 files per message, each at most `MEDIA_MAX_MB`. A message that got media gets no enrich reply as well. Failures are logged (`wrangler tail`) and otherwise silent.
 
-`MEDIA_HOSTS` enables it per platform (`x.com` / `twitter.com`, `instagram.com`). It needs the bot's `files:write` scope. Design notes and the sources' details are in [`specs/video-replies.md`](specs/video-replies.md).
+`MEDIA_HOSTS` enables it per platform (`x.com` / `twitter.com`, `instagram.com`, `youtube.com`). It needs the bot's `files:write` scope. Design notes and the sources' details are in [`specs/video-replies.md`](specs/video-replies.md).
 
 ### On demand: "Fetch video / clean link"
 
@@ -62,7 +63,7 @@ With `APPROVAL_CHANNEL` set to a private channel's id (slinky must be in it: `/i
 
 Not gated: the owner's own messages, channels in `AUTO_CHANNELS` (e.g. a test channel), and what the owner or anyone else explicitly asks for (the ⋯ shortcut, a pasted link, a request). Every reply posted is remembered for 30 days, so a message is never asked about or replied to twice.
 
-**Backfill**: DM slinky `backfill #channel [7d | 2026-12-01]` (default the last 7 days). It joins the channel if it's public, reads its top-level messages since then, and posts a card for each it would have replied to and hasn't, oldest first, up to `BACKFILL_MAX` (default 15) per run. It DMs back what it did and how many remain; send the same command again to continue.
+**Backfill**: DM slinky `backfill #channel [7d | 2026-12-01]` (default the last 7 days). It joins the channel if it's public, reads its top-level messages since then, and posts a card for each it would have replied to and hasn't (nor has anyone else: a linked post whose thread already has an upload counts as unrolled), oldest first, up to `BACKFILL_MAX` (default 15) per run. It DMs back what it did and how many remain; send the same command again to continue.
 
 ### Requests
 
@@ -150,7 +151,7 @@ Each workspace gets its own app and Worker, from its own checkout of this repo: 
 | `REPLY_PREFIX` | `sans tracking: ` | prefix inside the sanitize reply's parens |
 | `REPLY_UNFURL` | `false` | `true` lets the sanitize reply unfurl its URL |
 | `ENRICH_HOSTS` | — (off) | comma-separated hosts to enrich (`x.com,twitter.com`) |
-| `MEDIA_HOSTS` | — (off) | `x.com` / `twitter.com` / `instagram.com`: upload linked posts' media |
+| `MEDIA_HOSTS` | — (off) | `x.com` / `twitter.com` / `instagram.com` / `youtube.com` (community posts): upload linked posts' media |
 | `MEDIA_MAX_MB` | `25` | per-file cap for media uploads |
 | `WORKING_EMOJI` | — (none) | reaction on a message while its media is fetched (e.g. `hourglass_flowing_sand`) |
 | `PREVIEW_BEFORE_SEND` | `true` | `false` runs move immediately (no 👍 gate) |

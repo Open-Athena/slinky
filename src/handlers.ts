@@ -64,6 +64,7 @@ import {
   videoPosts,
   type PostMedia,
   type VideoPost,
+  youtubePostMedia,
 } from './video';
 import { attempt, clients, logged, SourceError, type Clients, type Outcome } from './clients';
 import type { Env, SanitizeMode } from './env';
@@ -382,7 +383,7 @@ async function request(channel: string, ts: string, by: string, env: Env, c: Cli
 }
 
 // A message by its ts: a top-level one from history, else (a thread reply) from its thread.
-interface HistoryMessage { ts: string; user?: string; text?: string; thread_ts?: string; subtype?: string; bot_id?: string; reply_count?: number }
+interface HistoryMessage { ts: string; user?: string; text?: string; thread_ts?: string; subtype?: string; bot_id?: string; reply_count?: number; files?: unknown[] }
 async function fetchMessage(channel: string, ts: string, c: Clients): Promise<Target | null> {
   const { bot } = c;
   if (!bot) return null;
@@ -421,6 +422,7 @@ export async function backfill(channel: string, oldest: number, env: Env, c: Cli
   const myBot = (await me(c))?.botId;
   let already = 0;
   let replied = 0;
+  let unrolled = 0;
   const todo: [Target, Reply][] = [];
   for (const msg of msgs) {
     if (msg.subtype || msg.bot_id || !msg.text) continue;
@@ -431,10 +433,16 @@ export async function backfill(channel: string, oldest: number, env: Env, c: Cli
       already++;
       continue;
     }
-    if ((msg.reply_count ?? 0) > 0 && myBot) {
+    // Its thread: slinky already replied, or (for a linked post) someone already posted its media.
+    if ((msg.reply_count ?? 0) > 0) {
       const rs = await attempt(() => bot.api('conversations.replies', { channel, ts: msg.ts, limit: 200 }));
-      if (rs.ok && (rs.value.messages as HistoryMessage[] | undefined)?.some((x) => x.bot_id === myBot)) {
+      const replies = rs.ok ? ((rs.value.messages as HistoryMessage[] | undefined) ?? []).filter((x) => x.ts !== msg.ts) : [];
+      if (myBot && replies.some((x) => x.bot_id === myBot)) {
         replied++;
+        continue;
+      }
+      if (reply.posts.length > 0 && replies.some((x) => (x.files?.length ?? 0) > 0)) {
+        unrolled++;
         continue;
       }
     }
@@ -452,7 +460,13 @@ export async function backfill(channel: string, oldest: number, env: Env, c: Cli
   const s = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const lines = [
     asked > 0 ? `📋 asked about ${s(asked, 'message')} from <#${channel}> in <#${env.APPROVAL_CHANNEL}>` : `🤷 nothing new to ask about in <#${channel}>`,
-    already + replied > 0 ? `skipped ${[already ? `${already} already asked about` : '', replied ? `${replied} already replied to` : ''].filter(Boolean).join(', ')}` : '',
+    already + replied + unrolled > 0
+      ? `skipped ${[
+        already ? `${already} already asked about` : '',
+        replied ? `${replied} already replied to` : '',
+        unrolled ? `${unrolled} already unrolled (a reply in its thread has a file)` : '',
+      ].filter(Boolean).join(', ')}`
+      : '',
     left > 0 ? `${left} more: send the same command again to continue` : '',
     errors.length > 0 ? `⚠️ ${errors.join('; ')}` : '',
   ].filter(Boolean);
@@ -843,7 +857,8 @@ async function replyWithMedia(
 const EXTENSIONS: Record<string, string> = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' };
 const extension = (type: string) => EXTENSIONS[type.split(';')[0].trim()] ?? type.split('/')[1]?.split(';')[0] ?? 'bin';
 
-// A post's media from its source, named for the upload (`x-<id>`, `instagram-<shortcode>`).
+// A post's media from its source, named for the upload (`x-<id>`, `instagram-<shortcode>`,
+// `youtube-<id>`).
 // Null when there's nothing to upload (logged when the source failed).
 async function postMedia(post: VideoPost, c: Clients): Promise<{ name: string; post: PostMedia } | null> {
   const get = (url: string, init: RequestInit = {}) => c.web(url, { ...init, headers: { 'user-agent': UA } });
@@ -866,6 +881,12 @@ async function postMedia(post: VideoPost, c: Clients): Promise<{ name: string; p
       console.error(`slinky: ${name} ${res.status} for ${post.id}: ${body.slice(0, 120).replace(/\s+/g, ' ')}`);
     }
     return null;
+  }
+  if (post.platform === 'youtube-post') {
+    const res = await c.web(`https://www.youtube.com/post/${post.id}`, { headers: { 'user-agent': UA, 'accept-language': 'en-US,en;q=0.9' } });
+    const found = res.ok ? youtubePostMedia(await res.text()) : null;
+    if (!found) console.error(`slinky: youtube post ${post.id}: ${res.status}, no post data`);
+    return found ? { name: `youtube-${post.id}`, post: found } : null;
   }
   let shortcode: string | null;
   if (post.platform === 'instagram-share') {
