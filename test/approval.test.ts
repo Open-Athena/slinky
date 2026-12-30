@@ -24,6 +24,10 @@ describe('parseBackfill', () => {
     expect(parseBackfill('Backfill <#C030RF5FZNF> 2026-12-01', NOW)).toEqual({ channel: 'C030RF5FZNF', oldest: Date.parse('2026-12-01T00:00:00Z') / 1000 });
   });
 
+  it("ignores the footer of a message sent through Slack's MCP server", () => {
+    expect(parseBackfill('backfill <#C030RF5FZNF> 3d *Sent using* Claude', NOW)).toEqual({ channel: 'C030RF5FZNF', oldest: NOW - 3 * 86_400 });
+  });
+
   it('explains its usage when the arguments are off', () => {
     const usage = { error: 'usage: `backfill #channel [7d | 2026-12-01]`' };
     expect(parseBackfill('backfill', NOW)).toEqual(usage);

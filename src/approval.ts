@@ -128,8 +128,11 @@ export type Backfill = { channel: string; oldest: number } | { error: string };
 
 const BACKFILL_USAGE = 'usage: `backfill #channel [7d | 2026-12-01]`';
 
+// A message sent through Slack's MCP server (e.g. by Claude, as the owner) ends with this.
+const SENT_USING = /\s*\*Sent using\*\s+\S[^\n]*$/;
+
 export function parseBackfill(text: string, nowS: number): Backfill | null {
-  const m = /^\s*backfill\b([\s\S]*)$/i.exec(text);
+  const m = /^\s*backfill\b([\s\S]*)$/i.exec(text.replace(SENT_USING, ''));
   if (!m) return null;
   const args = /^\s*<#([CG][A-Z0-9]+)(?:\|[^>]*)?>\s*(\S+)?\s*$/.exec(m[1]);
   if (!args) return { error: BACKFILL_USAGE };
