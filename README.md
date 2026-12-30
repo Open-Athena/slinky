@@ -41,7 +41,7 @@ Slack only plays video inline for a few providers (YouTube, Vimeo, …): an X li
 (the handle links to the author's profile, with no preview: links in an upload's comment don't unfurl; the text cut at 6 lines / 300 characters). If sanitize also has a `(sans tracking: …)` note for the message, it goes in the same comment rather than a separate reply. While slinky works, the message carries a `WORKING_EMOJI` reaction (default ⏳; needs `reactions:write`).
 
 - **X**: videos only (Slack's own preview shows the photos), via the [FxTwitter API][fxtwitter], else the [vxTwitter API][vxtwitter] (each sometimes answers a Worker with a Cloudflare block page); the ≈720p MP4 (the highest bitrate ≤ 2.5 Mbps), not the 4K one.
-- **Instagram**: videos and photos (a carousel's items in order), via the post's own embed page (`/p/<code>/embed/captioned/`), falling back to the InstaFix mirror `eeinstagram.com`. A reel with licensed music can't be embedded: its cover photo stands in. `instagram.com/share/…` links are resolved first.
+- **Instagram**: videos and photos (a carousel's items in order), via the post's own embed page (`/p/<code>/embed/captioned/`), falling back to the InstaFix mirror `eeinstagram.com`. A reel with licensed music can't be embedded: its cover photo stands in, and the comment says the video was withheld. (Instagram serves that video only to a logged-out session that passes for a browser, so slinky doesn't try.) `instagram.com/share/…` links are resolved first.
 - One reply per post, at most 4 files per message, each at most `MEDIA_MAX_MB`. A message that got media gets no enrich reply as well. Failures are logged (`wrangler tail`) and otherwise silent.
 
 `MEDIA_HOSTS` enables it per platform (`x.com` / `twitter.com`, `instagram.com`). It needs the bot's `files:write` scope. Design notes and the sources' details are in [`specs/video-replies.md`](specs/video-replies.md).
@@ -58,7 +58,7 @@ A link to a host in `ENRICH_HOSTS` gets a threaded bot reply with a mirror URL t
 
 ### Approval (optional)
 
-With `APPROVAL_CHANNEL` set to a private channel's id (slinky must be in it: `/invite @Slinky`), slinky asks there before replying to anyone else's message. Each card shows the channel, poster, a link to the message and the message quoted, with **Post reply** / **Skip** buttons; the reply it would post (videos, photos, the sans-tracking note) appears in the card's thread, exactly as it would be posted. Anyone in the channel decides, by button or by reacting ✅ / 👍 (post) or ❌ / 👎 (skip) on the card, which then says who decided. A card waits `APPROVAL_TTL_SEC` (default 7 days).
+With `APPROVAL_CHANNEL` set to a private channel's id (slinky must be in it: `/invite @Slinky`), slinky asks there before replying to anyone else's message. Each card shows the channel, poster, a link to the message and the message quoted (its links unfurled, as they look in its channel), with **Post reply** / **Skip** buttons; the reply it would post (videos, photos, the sans-tracking note) appears in the card's thread, exactly as it would be posted. Anyone in the channel decides, by button or by reacting ✅ / 👍 (post) or ❌ / 👎 (skip) on the card, which then says who decided. A card waits `APPROVAL_TTL_SEC` (default 7 days).
 
 Not gated: the owner's own messages, channels in `AUTO_CHANNELS` (e.g. a test channel), and what the owner or anyone else explicitly asks for (the ⋯ shortcut, a pasted link, a request). Every reply posted is remembered for 30 days, so a message is never asked about or replied to twice.
 

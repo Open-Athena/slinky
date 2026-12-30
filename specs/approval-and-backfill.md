@@ -22,6 +22,7 @@ A card waits `APPROVAL_TTL_SEC` (default 7 days) and then expires, along with it
 ### Mechanics
 
 - The job is stored in KV (`PENDING`) under `approval:<channel>:<ts>`, the message's own key: the message, the planned reply, the card's text, and once decided, the outcome (kept 30 days, so nothing is asked about or replied to twice). The card's buttons carry that key; `card:<card ts>` maps a card back to it for reactions.
+- The card is posted with unfurling on, so its quoted links unfurl as they did in the message's channel (Slack unfurls links in a bot message's blocks, verified 2026-12-29): a reviewer sees what a YouTube link is, and that an Instagram link's own preview is a login wall.
 - The preview is made on the card's own `message` event, not in the call that posts the card. Each card then gets its own Worker invocation for its downloads and uploads, so a backfill of many cards doesn't have to fit in one 30 s `waitUntil`. The job is written before the card is posted; a read that misses it is retried once after 1.5 s.
 - A decision claims the job (`⏳ posting`) before posting, so a second click or reaction finds it decided. Two at the same instant could still both post: KV has no compare-and-swap.
 - Buttons are `block_actions` from the approval channel; they're accepted from anyone there, before the owner-only check that guards the other interactions.

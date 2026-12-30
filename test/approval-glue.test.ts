@@ -58,7 +58,7 @@ describe('approval', () => {
       { as: 'bot', http: 'GET', method: 'chat.getPermalink', body: { channel: 'C0CH', message_ts: '7.000007' } },
       {
         as: 'bot', http: 'POST', method: 'chat.postMessage',
-        body: { channel: 'C0ADMIN', text: fallback, blocks: cardBlocks(text, key), unfurl_links: false, unfurl_media: false },
+        body: { channel: 'C0ADMIN', text: fallback, blocks: cardBlocks(text, key), unfurl_links: true, unfurl_media: true },
       },
     ]);
     expect(entries()).toEqual({ [key]: { value: job, ttl: WEEK }, 'card:9.000009': { value: key, ttl: WEEK } });
@@ -206,7 +206,7 @@ describe('backfill', () => {
       { as: 'bot', http: 'GET', method: 'chat.getPermalink', body: { channel: 'C0CH', message_ts: '1.000000' } },
       {
         as: 'bot', http: 'POST', method: 'chat.postMessage',
-        body: { channel: 'C0ADMIN', text: "Reply to <@U0BOB>'s message in <#C0CH>?", blocks: cardBlocks(bobText, bobKey), unfurl_links: false, unfurl_media: false },
+        body: { channel: 'C0ADMIN', text: "Reply to <@U0BOB>'s message in <#C0CH>?", blocks: cardBlocks(bobText, bobKey), unfurl_links: true, unfurl_media: true },
       },
     ]);
     expect(entries()[bobKey]).toEqual({ value: { target: bob, reply: bobReply, text: bobText }, ttl: WEEK });

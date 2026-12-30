@@ -144,10 +144,10 @@ describe('instagramEmbedMedia', () => {
     });
   });
 
-  test("a music-blocked reel's cover; null without post data", () => {
+  test("a music-blocked reel's cover, marked withheld; null without post data", () => {
     const blocked = page({ context: { copyright_blocked: true }, gql_data: { shortcode_media: { is_video: true, display_url: 'https://cdn/cover.jpg', owner: { username: 'a' } } } });
     expect([instagramEmbedMedia(blocked), instagramEmbedMedia('<html>login</html>'), instagramEmbedMedia(page({ gql_data: null }))])
-      .toEqual([{ author: 'a', profile: 'https://www.instagram.com/a/', text: '', media: [{ kind: 'image', url: 'https://cdn/cover.jpg' }] }, null, null]);
+      .toEqual([{ author: 'a', profile: 'https://www.instagram.com/a/', withheld: true, text: '', media: [{ kind: 'image', url: 'https://cdn/cover.jpg' }] }, null, null]);
   });
 });
 
@@ -171,5 +171,11 @@ describe('uploadComment', () => {
 
   test('just the quote without an author; just the author without text', () => {
     expect([uploadComment({ author: '', text: 'hi' }), uploadComment({ author: 'a', text: '' })]).toEqual(['> hi', '*@a*']);
+  });
+
+  test("says when a reel's video was withheld", () => {
+    expect(uploadComment({ author: 'secret_nyc', text: 'Floating tree', withheld: true })).toBe(
+      "*@secret_nyc*\n> Floating tree\n_Only the reel's cover: Instagram doesn't share this reel's video (it has licensed music)._",
+    );
   });
 });

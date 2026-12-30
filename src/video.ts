@@ -20,6 +20,7 @@ export interface PostMedia {
   profile?: string; // the author's profile URL
   text: string;     // the post's text / caption
   media: Media[];   // in post order
+  withheld?: boolean; // a video Instagram won't serve (a reel with licensed music): its cover stands in
 }
 
 const xProfile = (handle: string) => (handle ? { profile: `https://x.com/${handle}` } : {});
@@ -127,8 +128,10 @@ interface FxStatus {
 // Instagram's `/p/<shortcode>/embed/captioned/` page → the post's media: each video, and each
 // photo (Slack's own preview of an Instagram link is usually a login wall). The data is a JSON
 // string (`"contextJSON":"…"`) holding `gql_data.shortcode_media`. A reel whose licensed music
-// blocks embedding (`context.copyright_blocked`) has no `video_url`: its cover image stands in.
-// Null when the page has no post data (a login wall, a removed post).
+// blocks embedding (`context.copyright_blocked`) has no `video_url`: its cover image stands in,
+// marked `withheld`. Instagram serves that video only to a logged-out session that passes for a
+// browser, so slinky doesn't try. Null when the page has no post data (a login wall, a removed
+// post).
 export function instagramEmbedMedia(html: string): PostMedia | null {
   const m = /"contextJSON":("(?:[^"\\]|\\.)*")/.exec(html);
   if (!m) return null;
@@ -141,9 +144,11 @@ export function instagramEmbedMedia(html: string): PostMedia | null {
   if (!media) return null;
   const nodes = media.edge_sidecar_to_children?.edges?.map((e) => e.node) ?? [media];
   const author = media.owner?.username ?? '';
+  const withheld = nodes.some((n) => n.is_video && !n.video_url);
   return {
     author,
     ...(author ? { profile: `https://www.instagram.com/${author}/` } : {}),
+    ...(withheld ? { withheld } : {}),
     text: media.edge_media_to_caption?.edges?.[0]?.node?.text ?? '',
     media: nodes.flatMap((n): Media[] =>
       n.is_video && n.video_url ? [video(n.video_url)] : n.display_url ? [{ kind: 'image', url: n.display_url }] : []),
@@ -164,10 +169,13 @@ interface IgMedia extends IgNode {
 export const COMMENT_MAX = 300;
 const COMMENT_LINES = 6;
 
+export const WITHHELD_NOTE = "_Only the reel's cover: Instagram doesn't share this reel's video (it has licensed music)._";
+
 // The upload's comment: `*@author*` (linked to their profile: a link in an upload's comment
 // doesn't unfurl, verified 2026-12-28), then the post's text as a `>` quote (escaped for
-// mrkdwn; runs of blank lines collapsed; cut at COMMENT_LINES lines and COMMENT_MAX code points).
-export function uploadComment(post: Pick<PostMedia, 'author' | 'profile' | 'text'>): string {
+// mrkdwn; runs of blank lines collapsed; cut at COMMENT_LINES lines and COMMENT_MAX code points),
+// then WITHHELD_NOTE if the post's video was withheld.
+export function uploadComment(post: Pick<PostMedia, 'author' | 'profile' | 'text' | 'withheld'>): string {
   let lines = post.text.split('\n').map((l) => l.replace(/\s+/g, ' ').trim())
     .filter((l, i, all) => l || (i > 0 && all[i - 1]));
   while (lines.at(-1) === '') lines.pop();
@@ -182,5 +190,5 @@ export function uploadComment(post: Pick<PostMedia, 'author' | 'profile' | 'text
   const handle = `@${escape(post.author)}`;
   const who = post.author ? `*${post.profile ? `<${post.profile}|${handle}>` : handle}*` : '';
   const quote = text ? escape(text).split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n') : '';
-  return [who, quote].filter(Boolean).join('\n');
+  return [who, quote, post.withheld ? WITHHELD_NOTE : ''].filter(Boolean).join('\n');
 }

@@ -288,8 +288,9 @@ function needsApproval(m: Target, env: Env, c: Clients): boolean {
     && !list(env.AUTO_CHANNELS).includes(m.channel);
 }
 
-// Post a card asking whether to reply to `m` with `reply`, and keep the job under its key. Its
-// preview comes when the card's own `message` event arrives (`previewCard`). False if it was
+// Post a card asking whether to reply to `m` with `reply`, and keep the job under its key. The
+// card unfurls the message's links, as they look in its channel. Its preview comes when the
+// card's own `message` event arrives (`previewCard`). False if it was
 // asked about (or decided) already, or the card couldn't be posted.
 async function ask(m: Target, reply: Reply, env: Env, c: Clients, step: Step): Promise<boolean> {
   const kv = env.PENDING!;
@@ -303,7 +304,7 @@ async function ask(m: Target, reply: Reply, env: Env, c: Clients, step: Step): P
   await putJob(kv, key, { target: m, reply, text }, ttl);
   let card: string | undefined;
   const ok = await step('approval card', async () => {
-    card = (await bot.in(admin).post({ text: cardFallback(m), blocks: cardBlocks(text, key) })).id;
+    card = (await bot.in(admin).post({ text: cardFallback(m), blocks: cardBlocks(text, key), unfurl: true })).id;
   });
   if (!ok || !card) {
     await kv.delete(key);
