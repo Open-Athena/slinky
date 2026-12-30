@@ -2,9 +2,9 @@
 
 ## Problem
 
-Slack hides a private channel from everyone outside it. It has no listing, no way to request to join, and a mention of the channel shows non-members only "private channel". At HCCS, any trustee (and sometimes staff) should be able to find and join ~every private channel any of us has made, and others should be able to ask. Making those channels public would show them to the whole workspace, which is the wrong trade. Google Groups gets this right: each group says who can find it, who can join, and who can ask.
+Slack hides a private channel from everyone outside it. It has no listing, no way to request to join, and a mention of the channel shows non-members only "private channel". At HCCS, the board should be able to find and join ~every private channel any of us has made. Many of those channels are also open to staff, or to particular people, some to join outright and some to ask. Nobody else should learn they exist: a private channel the whole workspace could ask into might as well be public. Google Groups gets this right: each group says who can join and who can ask.
 
-Slinky fills the gap: a directory of the private channels it's in, with per-channel rules for who can see each one, join it outright, or request to join.
+Slinky fills the gap: a directory of the private channels it's in, with per-channel rules for who can join each one outright and who can request to join. Everyone else can't see it in the directory.
 
 ## Verified facts (2026-12-28)
 
@@ -21,25 +21,25 @@ Slinky fills the gap: a directory of the private channels it's in, with per-chan
 
 ## Model
 
-- **Listing = slinky is a member.** Adding slinky to a private channel (`/invite @Slinky`) lists it with the workspace's default rules. Removing slinky unlists it and deletes its record. The opt-in is per channel, members can see it ("Slinky Bot joined"), and it needs no user OAuth or stored user tokens. A channel whose existence is itself sensitive stays invisible unless its members add slinky.
+- **Listing = slinky is a member.** Adding slinky to a private channel (`/invite @Slinky`) lists it, hidden from everyone until its members set its rules. Removing slinky unlists it and deletes its record. The opt-in is per channel, members can see it ("Slinky Bot joined"), and it needs no user OAuth or stored user tokens. A channel whose existence is itself sensitive stays invisible unless its members add slinky.
 - **Rules per channel**, each a list of principals:
-  - `see`: who can find it in the directory (name, purpose, member count).
   - `join`: who can join outright (slinky invites them).
   - `request`: who can ask; a member approves.
 
-  A principal is `everyone` (full members, not guests), a user group (`@trustees`), or a user. `join` and `request` imply `see`.
-- **Previews per channel:** how much of a channel's activity non-members who can `see` it get, so a passive browser can tell which channels might be worth joining. Members choose the level:
+  A principal is a user group (`@trustees`, `@staff`) or a user. There's no `everyone`, so there's no workspace-wide "request" either. Being in either list is what lets someone see the channel in the directory (name, purpose, member count); nobody else can.
+- **The board joins whatever it can see.** A workspace setting names the board's user group (HCCS: `@trustees`). Slinky offers it only under `join`, never `request`.
+- **Previews per channel:** how much of a channel's activity non-members who can join or request it get, so a passive browser can tell which channels might be worth joining. Members choose the level:
   - `none`: name, purpose, member count.
   - `activity`: also messages and distinct posters per week (a sparkline over ~8 weeks) and when it was last active. No content.
   - `topics`: also a short summary of what the channel discussed recently (topics, not quotes or names), written by an LLM weekly. Each new summary is posted in the settings card's thread first, and is published only if no member hides it within a day.
-- **Workspace defaults** (config): HCCS `see: everyone, join: @trustees, request: everyone`, to be tuned case by case.
+- **No workspace default.** A newly listed channel is visible to no one until a member sets its rules. The settings card's first button, "Board can join", sets `join: @trustees` (the common case) in one click; Edit sets anything else.
 - **Requests** go into the private channel, with Approve / Deny buttons. Any member may decide (no single-owner bottleneck). The card then records who decided, and the requester gets a DM with the outcome. Requests expire (default 14 days).
 - **Join**: slinky checks that the clicker is in a `join` principal (user groups cached briefly), then `conversations.invite`. Slack itself posts "X was added by Slinky Bot" in the channel.
 - **Events kept in sync:** the bot joining (`member_joined_channel` for its own user), leaving or removal (`group_left`), `group_rename`, `group_archive` / `group_unarchive`.
 
 ## Surfaces
 
-1. **Settings card.** On being listed, slinky posts a card in the channel showing its rules, with an Edit button that opens a modal (multi-selects of user groups and users per right). Any member can edit it. Each change is noted in the card's thread.
+1. **Settings card.** On being listed, slinky posts a card in the channel showing its rules (at first: "Hidden: nobody outside can see this channel yet"), with a "Board can join" button and an Edit button that opens a modal (multi-selects of user groups and users per right). Any member can edit it. Each change is noted in the card's thread.
 2. **Home tab** (the directory): channels you can join (Join), channels you can request (Request), and listed channels you're in, each with its preview.
 3. **Pinned indexes.** In a configured channel (HCCS: #board), slinky keeps one pinned message listing the private channels a principal can join (#board: `@trustees`), each with a Join button and a one-line preview. It edits the message in place on every change; edits don't notify anyone. A weekly digest from a Cron Trigger posts in the channel what's new in the index ("New: #a, #b") and the channels' activity (most active this week, with their `topics` summaries where allowed). It skips weeks with nothing to say.
 4. **"What channel is this?"**, a message shortcut (and maybe later a reaction). For each `<#C…>` in the message that the asker isn't in, slinky answers only the asker:
@@ -63,7 +63,7 @@ Activity counts come from the `message.groups` events slinky already receives fo
 
 ## Phases
 
-1. Listing on join, default rules, the settings card and its Edit modal, the Home tab, Join and Request / Approve.
+1. Listing on join (hidden until rules are set), the settings card with "Board can join" and its Edit modal, the Home tab, Join and Request / Approve.
 2. Pinned indexes and digests, `activity` previews; "What channel is this?" and the poster DM.
 3. `topics` summaries.
 4. Web app.
@@ -74,8 +74,6 @@ Unit tests against thrds' `fakeSlack` (events, invite and approve flows, rule ch
 
 ## Open
 
-- Default `see`: `everyone`, or `@trustees` only?
-- Where does `@staff` fit by default: join or request?
 - How often to post the digest, and should it @-mention anyone?
 - Archived channels: keep them listed (read-only), or drop them?
 - Default preview level: `activity`, or `none` until members pick one?
