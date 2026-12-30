@@ -18,5 +18,10 @@ export interface Env {
   NUDGERS?: string;             // var    — comma-sep user ids allowed to nudge (default: owner)
   NUDGE_TEXT?: string;          // var    — override the nudge DM body ({author} interpolated)
   NUDGE_IMAGE_URLS?: string;    // var    — comma-sep screenshot URLs for the nudge DM
-  PENDING?: KVNamespace;        // kv     — pending move previews (ts → action)
+  APPROVAL_CHANNEL?: string;    // var    — private channel id: ask there before replying to others' messages (empty ⇒ reply directly)
+  AUTO_CHANNELS?: string;       // var    — comma-sep channel ids where slinky replies without asking anyway
+  APPROVAL_TTL_SEC?: string;    // var    — how long an approval card waits (default 7 days)
+  BACKFILL_MAX?: string;        // var    — most cards one `backfill` DM posts (default 15)
+  REQUEST_EMOJI?: string;       // var    — reaction shortcode with which anyone asks slinky to unroll a message (empty ⇒ off)
+  PENDING?: KVNamespace;        // kv     — pending move previews (ts → action), approval jobs
 }

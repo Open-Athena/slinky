@@ -56,3 +56,28 @@ export function fakeWeb(routes: Record<string, () => Response>) {
   return { fetch, urls: () => urls };
 }
 
+
+// An in-memory KV namespace: `entries()` is what's stored, values parsed from JSON where they
+// are JSON, with each one's TTL.
+export function fakeKV(initial: Record<string, unknown> = {}) {
+  const store = new Map<string, { value: string; ttl?: number }>();
+  for (const [k, v] of Object.entries(initial)) store.set(k, { value: typeof v === 'string' ? v : JSON.stringify(v) });
+  const kv = {
+    get: async (key: string) => store.get(key)?.value ?? null,
+    put: async (key: string, value: string, options?: { expirationTtl?: number }) => {
+      store.set(key, { value, ...(options?.expirationTtl ? { ttl: options.expirationTtl } : {}) });
+    },
+    delete: async (key: string) => {
+      store.delete(key);
+    },
+  } as unknown as KVNamespace;
+  const parse = (v: string) => {
+    try {
+      return JSON.parse(v) as unknown;
+    } catch {
+      return v;
+    }
+  };
+  const entries = () => Object.fromEntries([...store].map(([k, { value, ttl }]) => [k, { value: parse(value), ttl }]));
+  return { kv, entries };
+}

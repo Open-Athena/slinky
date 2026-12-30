@@ -3,6 +3,7 @@
 
 import { decodePrivateMetadata, fitsPrivateMetadata, type UploadFile, type UploadStream } from '@open-athena/thrds';
 import {
+  isBlockActions,
   isMessageAction,
   isViewSubmission,
   slackHandler,
@@ -13,6 +14,22 @@ import {
   type Interaction,
 } from '@open-athena/thrds/receiver';
 import { sanitizeDetailed, buildSanitizeReply } from './sanitize';
+import {
+  POST_ACTION,
+  SKIP_ACTION,
+  cardBlocks,
+  cardFallback,
+  cardJobKey,
+  cardKey,
+  cardText,
+  hasReply,
+  jobKey,
+  parseBackfill,
+  reactionDecision,
+  type Job,
+  type Reply,
+  type Target,
+} from './approval';
 import { betterPreviewUrl } from './enrich';
 import {
   cardUrl,
@@ -106,29 +123,59 @@ export async function handleEvent(event: SlackEvent, env: Env, c: Clients): Prom
     }
   }
 
+  // Slinky's own approval card, just posted: make its preview, in this invocation of its own.
+  if (env.APPROVAL_CHANNEL && event.channel === env.APPROVAL_CHANNEL && event.bot_id) {
+    const key = cardJobKey(event.blocks);
+    if (key && event.ts && (!event.subtype || event.subtype === 'bot_message')) return previewCard(key, event.ts, env, c);
+    return;
+  }
+
   // Passive channel paths: subtype = edits/deletes/joins/bot posts; bot_id = any bot → skip.
   if (event.subtype || event.bot_id) return;
   const { user, text, channel, ts } = event;
   if (!text || !channel || !ts) return;
+  const target: Target = { ...(user ? { user } : {}), text, channel, ts, thread: event.thread_ts ?? ts };
 
-  await processMessage({ ...(user ? { user } : {}), text, channel, ts, thread: event.thread_ts ?? ts }, env, c);
+  // @Slinky in a message is a request: handle the message itself without asking, and in a
+  // thread reply, its thread's parent too.
+  if (text.includes('<@') && (await mentionsMe(text, c))) {
+    await processMessage(target, env, c, { direct: true });
+    if (event.thread_ts && event.thread_ts !== ts && user) await request(channel, event.thread_ts, user, env, c);
+    return;
+  }
+  await processMessage(target, env, c);
 }
 
-// A channel message for slinky's link handling, passively (its event) or on demand (`runOn`).
-// Replies go into `thread`: the message's own thread, or its parent's for a thread reply.
-export interface Target {
-  user?: string;
-  text: string;
-  channel: string;
-  ts: string;
-  thread: string;
+// Whether `text` mentions slinky's bot user (`auth.test`, once per isolate).
+let botIdentity: Promise<{ userId: string; botId: string } | null> | null = null;
+function me(c: Clients): Promise<{ userId: string; botId: string } | null> {
+  const { bot } = c;
+  if (!bot) return Promise.resolve(null);
+  botIdentity ??= attempt(() => bot.api('auth.test', {})).then((r) => {
+    if (!r.ok) {
+      botIdentity = null;
+      return null;
+    }
+    return { userId: String(r.value.user_id), botId: String(r.value.bot_id) };
+  });
+  return botIdentity;
 }
+export const forgetIdentity = () => { botIdentity = null; };
+
+async function mentionsMe(text: string, c: Clients): Promise<boolean> {
+  const id = await me(c);
+  return !!id && text.includes(`<@${id.userId}>`);
+}
+
+export type { Target } from './approval';
 
 // What `processMessage` did. `posts` counts linked X / Instagram posts, `videos` / `images`
-// the files uploaded from them; `errors` are failed Slack calls (also logged).
+// the files uploaded from them; `asked` is a card posted in the approval channel instead of a
+// reply; `errors` are failed Slack calls (also logged).
 export interface Processed {
   edited: boolean;
   noted: boolean;
+  asked: boolean;
   posts: number;
   videos: number;
   images: number;
@@ -136,52 +183,279 @@ export interface Processed {
   errors: string[];
 }
 
-// Sanitize, video, enrich, in that order:
-//   (A) sanitize tracking params: edit the owner's own message in place, and/or note the clean
-//       URLs in a reply (posted after any video upload, which carries the note instead);
-//   (B) upload linked posts' videos / photos, the sanitize note in the first one's comment.
-//       Their comments carry the posts' text, so they need no enrich reply as well;
-//   (C) enrich a poorly-embedding link with a mirror-link reply.
-export async function processMessage(m: Target, env: Env, c: Clients): Promise<Processed> {
-  const r: Processed = { edited: false, noted: false, posts: 0, videos: 0, images: 0, enriched: false, errors: [] };
-  const step = async (what: string, f: () => Promise<unknown>): Promise<boolean> => {
+const processed = (): Processed => ({ edited: false, noted: false, asked: false, posts: 0, videos: 0, images: 0, enriched: false, errors: [] });
+
+type Step = (what: string, f: () => Promise<unknown>) => Promise<boolean>;
+
+// A `Step` that records a failed Slack call in `r.errors` (and logs it) instead of throwing.
+function stepper(r: Processed): Step {
+  return async (what, f) => {
     const res = await attempt(f);
     if (res.ok) return true;
     console.error(`slinky: ${what} failed: ${res.error}`);
     r.errors.push(`${what}: ${res.error}`);
     return false;
   };
-  const { text, channel, ts, thread } = m;
+}
 
+// What slinky would do about a message: `edit` is the owner's own message with its tracking
+// params stripped (in place); `reply` is what goes in its thread.
+export function planReply(m: Target, env: Env): { edit: string | null; reply: Reply } {
   const mode = (env.SANITIZE_MODE || 'both') as SanitizeMode;
-  const { text: cleaned, changed } = sanitizeDetailed(text);
-  let note: string | null = null;
-  if (changed.length > 0) {
-    const isOwner = m.user === env.OWNER_USER_ID;
-    if ((mode === 'edit' || mode === 'both') && isOwner) {
-      r.edited = await step('sanitize edit', () => c.user.api('chat.update', { channel, ts, text: cleaned }));
-    }
-    const shouldReply = mode === 'reply' || (mode === 'both' && !isOwner);
-    if (shouldReply) note = buildSanitizeReply(env.REPLY_PREFIX ?? 'sans tracking: ', changed);
-  }
+  const { text: cleaned, changed } = sanitizeDetailed(m.text);
+  const isOwner = m.user === env.OWNER_USER_ID;
+  const edit = changed.length > 0 && (mode === 'edit' || mode === 'both') && isOwner ? cleaned : null;
+  const shouldReply = mode === 'reply' || (mode === 'both' && !isOwner);
+  const note = changed.length > 0 && shouldReply ? buildSanitizeReply(env.REPLY_PREFIX ?? 'sans tracking: ', changed) : null;
+  const hosts = list(env.MEDIA_HOSTS);
+  const posts = hosts.length > 0 ? videoPosts(m.text, hosts) : [];
+  const enrichHosts = list(env.ENRICH_HOSTS);
+  const enrich = enrichHosts.length > 0 ? betterPreviewUrl(m.text, enrichHosts) : null;
+  return { edit, reply: { note, posts, enrich } };
+}
 
-  await replyWithMedia(m, env, c, note, r, step);
-  const uploaded = r.videos + r.images;
-  const { bot } = c;
-  if (note && uploaded === 0 && bot) {
-    const unfurl = env.REPLY_UNFURL === 'true';
-    r.noted = await step('sanitize reply', () => bot.in(channel).post({ text: note, unfurl }, thread));
-  }
-  if (uploaded > 0) return r;
+const list = (s: string | undefined) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
-  if (bot && env.ENRICH_HOSTS) {
-    const hosts = env.ENRICH_HOSTS.split(',').map((s) => s.trim()).filter(Boolean);
-    const preview = betterPreviewUrl(text, hosts);
-    if (preview) {
-      r.enriched = await step('enrich', () => bot.in(channel).post({ text: `Better preview: ${preview}`, unfurl: { links: true } }, thread));
-    }
+// Sanitize, video, enrich, in that order:
+//   (A) sanitize tracking params: edit the owner's own message in place, and/or note the clean
+//       URLs in a reply (posted after any video upload, which carries the note instead);
+//   (B) upload linked posts' videos / photos, the sanitize note in the first one's comment.
+//       Their comments carry the posts' text, so they need no enrich reply as well;
+//   (C) enrich a poorly-embedding link with a mirror-link reply.
+// With an approval channel, a reply to someone else's message is asked about there instead
+// (`ask`); `direct` skips that, for what the owner asks for themselves.
+export async function processMessage(m: Target, env: Env, c: Clients, options: { direct?: boolean } = {}): Promise<Processed> {
+  const r = processed();
+  const step = stepper(r);
+  const { edit, reply } = planReply(m, env);
+  if (edit !== null) {
+    r.edited = await step('sanitize edit', () => c.user.api('chat.update', { channel: m.channel, ts: m.ts, text: edit }));
   }
+  if (!hasReply(reply)) return r;
+  if (!options.direct && needsApproval(m, env, c)) {
+    r.asked = await ask(m, reply, env, c, step);
+    return r;
+  }
+  await deliver(reply, { channel: m.channel, thread: m.thread }, { channel: m.channel, ts: m.ts }, env, c, r, step);
+  if (env.PENDING && delivered(r)) await putJob(env.PENDING, jobKey(m.channel, m.ts), { target: m, reply, text: '', decided: 'posted' }, DONE_TTL);
   return r;
+}
+
+const delivered = (r: Processed): boolean => r.videos + r.images > 0 || r.noted || r.enriched;
+
+// Post `reply` into `dest`'s thread: the linked posts' media (the note in the first one's
+// comment), else the note, then (if nothing was uploaded) the enrich link. `workingOn` is the
+// message to react to with WORKING_EMOJI while fetching media (none for a preview).
+async function deliver(
+  reply: Reply,
+  dest: { channel: string; thread: string },
+  workingOn: { channel: string; ts: string } | null,
+  env: Env,
+  c: Clients,
+  r: Processed,
+  step: Step,
+): Promise<void> {
+  const { bot } = c;
+  if (!bot) return;
+  await replyWithMedia(reply.posts, dest, workingOn, env, c, reply.note, r, step);
+  if (r.videos + r.images > 0) return;
+  if (reply.note) {
+    const unfurl = env.REPLY_UNFURL === 'true';
+    r.noted = await step('sanitize reply', () => bot.in(dest.channel).post({ text: reply.note!, unfurl }, dest.thread));
+  }
+  if (reply.enrich) {
+    r.enriched = await step('enrich', () => bot.in(dest.channel).post({ text: `Better preview: ${reply.enrich}`, unfurl: { links: true } }, dest.thread));
+  }
+}
+
+// --- Approval, requests, backfill (specs/approval-and-backfill.md) ---
+
+const DONE_TTL = 30 * 86_400; // how long a decided job is remembered (so nothing is asked about twice)
+const approvalTtl = (env: Env) => Math.max(60, Number(env.APPROVAL_TTL_SEC ?? '') || 7 * 86_400);
+
+async function getJob(kv: KVNamespace, key: string): Promise<Job | null> {
+  const raw = await kv.get(key);
+  return raw ? (JSON.parse(raw) as Job) : null;
+}
+const putJob = (kv: KVNamespace, key: string, job: Job, ttl: number) => kv.put(key, JSON.stringify(job), { expirationTtl: ttl });
+
+// Whether a reply to `m` waits for approval: there's an approval channel, and `m` is someone
+// else's message in a channel that isn't exempt.
+function needsApproval(m: Target, env: Env, c: Clients): boolean {
+  return !!(env.APPROVAL_CHANNEL && env.PENDING && c.bot)
+    && m.user !== env.OWNER_USER_ID
+    && m.channel !== env.APPROVAL_CHANNEL
+    && !list(env.AUTO_CHANNELS).includes(m.channel);
+}
+
+// Post a card asking whether to reply to `m` with `reply`, and keep the job under its key. Its
+// preview comes when the card's own `message` event arrives (`previewCard`). False if it was
+// asked about (or decided) already, or the card couldn't be posted.
+async function ask(m: Target, reply: Reply, env: Env, c: Clients, step: Step): Promise<boolean> {
+  const kv = env.PENDING!;
+  const bot = c.bot!;
+  const admin = env.APPROVAL_CHANNEL!;
+  const key = jobKey(m.channel, m.ts);
+  if (await kv.get(key)) return false;
+  const link = await attempt(() => bot.in(m.channel).permalink(m.ts));
+  const text = cardText(m, reply, link.ok ? link.value : null);
+  const ttl = approvalTtl(env);
+  await putJob(kv, key, { target: m, reply, text }, ttl);
+  let card: string | undefined;
+  const ok = await step('approval card', async () => {
+    card = (await bot.in(admin).post({ text: cardFallback(m), blocks: cardBlocks(text, key) })).id;
+  });
+  if (!ok || !card) {
+    await kv.delete(key);
+    return false;
+  }
+  await kv.put(cardKey(card), key, { expirationTtl: ttl });
+  return true;
+}
+
+// A card was posted: put the reply it asks about in its thread, exactly as it would be posted.
+// The job is written just before the card, so a read that misses it is retried once.
+async function previewCard(key: string, cardTs: string, env: Env, c: Clients): Promise<void> {
+  const kv = env.PENDING;
+  if (!kv || !c.bot || !env.APPROVAL_CHANNEL) return;
+  let job = await getJob(kv, key);
+  if (!job) {
+    await new Promise((r) => setTimeout(r, 1500));
+    job = await getJob(kv, key);
+  }
+  if (!job || job.previewed || job.decided) return;
+  await putJob(kv, key, { ...job, card: cardTs, previewed: true }, approvalTtl(env));
+  const r = processed();
+  await deliver(job.reply, { channel: env.APPROVAL_CHANNEL, thread: cardTs }, null, env, c, r, stepper(r));
+  if (!delivered(r)) {
+    await close({ ...job, card: cardTs }, key, '🤷 Nothing to post: no video or photo could be had from the linked post.', env, c);
+  }
+}
+
+// Decide a pending job: post its reply (`post`) or not (`skip`), then show the outcome on its
+// card. `how` says who asked for it. False if there's no pending job (expired, or decided).
+async function decide(key: string, by: string, verdict: 'post' | 'skip', env: Env, c: Clients, how = 'Posted by'): Promise<boolean> {
+  const kv = env.PENDING;
+  if (!kv) return false;
+  const job = await getJob(kv, key);
+  if (!job || job.decided) return false;
+  // Claim it before posting, so a second click or reaction finds it decided.
+  await putJob(kv, key, { ...job, decided: `⏳ posting (<@${by}>)` }, DONE_TTL);
+  let outcome = `⏭ Skipped by <@${by}>`;
+  if (verdict === 'post') {
+    const t = job.target;
+    const r = processed();
+    await deliver(job.reply, { channel: t.channel, thread: t.thread }, { channel: t.channel, ts: t.ts }, env, c, r, stepper(r));
+    outcome = r.errors.length > 0
+      ? `⚠️ ${how} <@${by}>, but: ${r.errors.join('; ')}`
+      : delivered(r) ? `✅ ${how} <@${by}>` : `🤷 ${how} <@${by}>, but there was nothing to post`;
+  }
+  await close(job, key, outcome, env, c);
+  return true;
+}
+
+// Record a job's outcome, and redraw its card with the outcome in place of the buttons.
+async function close(job: Job, key: string, outcome: string, env: Env, c: Clients): Promise<void> {
+  await putJob(env.PENDING!, key, { ...job, decided: outcome }, DONE_TTL);
+  if (!job.card || !c.bot || !env.APPROVAL_CHANNEL) return;
+  await logged('card update', c.bot.api('chat.update', {
+    channel: env.APPROVAL_CHANNEL, ts: job.card, text: cardFallback(job.target), blocks: cardBlocks(job.text, key, outcome),
+  }));
+}
+
+// Someone asked for a message to be unrolled (REQUEST_EMOJI on it, or @Slinky in its thread):
+// reply now, without asking, since someone in the channel asked. A pending card for it is
+// decided as posted; a message slinky already replied to is left alone.
+async function request(channel: string, ts: string, by: string, env: Env, c: Clients): Promise<void> {
+  if (channel === env.APPROVAL_CHANNEL) return;
+  const kv = env.PENDING;
+  const key = jobKey(channel, ts);
+  const job = kv ? await getJob(kv, key) : null;
+  if (job?.decided) return;
+  if (job) {
+    await decide(key, by, 'post', env, c, 'Requested by');
+    return;
+  }
+  const m = await fetchMessage(channel, ts, c);
+  if (m) await processMessage(m, env, c, { direct: true });
+}
+
+// A message by its ts: a top-level one from history, else (a thread reply) from its thread.
+interface HistoryMessage { ts: string; user?: string; text?: string; thread_ts?: string; subtype?: string; bot_id?: string; reply_count?: number }
+async function fetchMessage(channel: string, ts: string, c: Clients): Promise<Target | null> {
+  const { bot } = c;
+  if (!bot) return null;
+  const at = { channel, latest: ts, oldest: ts, inclusive: true, limit: 1 };
+  const h = await attempt(() => bot.api('conversations.history', at));
+  let msg = h.ok ? (h.value.messages as HistoryMessage[] | undefined)?.find((x) => x.ts === ts) : undefined;
+  if (!msg) {
+    const t = await attempt(() => bot.api('conversations.replies', { ...at, ts }));
+    msg = t.ok ? (t.value.messages as HistoryMessage[] | undefined)?.find((x) => x.ts === ts) : undefined;
+  }
+  if (!msg?.text) return null;
+  return { ...(msg.user ? { user: msg.user } : {}), text: msg.text, channel, ts, thread: msg.thread_ts ?? ts };
+}
+
+// `backfill #channel [since]`: ask about each message since then that slinky would reply to
+// and hasn't (oldest first, up to BACKFILL_MAX). Returns a status line for the owner's DM.
+export async function backfill(channel: string, oldest: number, env: Env, c: Clients): Promise<string> {
+  const { bot } = c;
+  const kv = env.PENDING;
+  if (!bot || !kv || !env.APPROVAL_CHANNEL) return '⚠️ backfill needs APPROVAL_CHANNEL (and the PENDING KV), to ask before replying';
+  // Joins a public channel; a private one says so, and history then fails with not_in_channel.
+  await attempt(() => bot.api('conversations.join', { channel }));
+  const msgs: HistoryMessage[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 5; page++) {
+    const h = await attempt(() => bot.api('conversations.history', { channel, oldest: String(oldest), limit: 200, ...(cursor ? { cursor } : {}) }));
+    if (!h.ok) {
+      const hint = h.error === 'not_in_channel' ? " (if it's private, `/invite @Slinky` there first)" : '';
+      return `⚠️ couldn't read <#${channel}>: ${h.error}${hint}`;
+    }
+    msgs.push(...((h.value.messages as HistoryMessage[] | undefined) ?? []));
+    cursor = (h.value.response_metadata as { next_cursor?: string } | undefined)?.next_cursor || undefined;
+    if (!cursor) break;
+  }
+  msgs.sort((a, b) => Number(a.ts) - Number(b.ts));
+  const myBot = (await me(c))?.botId;
+  let already = 0;
+  let replied = 0;
+  const todo: [Target, Reply][] = [];
+  for (const msg of msgs) {
+    if (msg.subtype || msg.bot_id || !msg.text) continue;
+    const t: Target = { ...(msg.user ? { user: msg.user } : {}), text: msg.text, channel, ts: msg.ts, thread: msg.ts };
+    const { reply } = planReply(t, env);
+    if (!hasReply(reply)) continue;
+    if (await kv.get(jobKey(channel, msg.ts))) {
+      already++;
+      continue;
+    }
+    if ((msg.reply_count ?? 0) > 0 && myBot) {
+      const rs = await attempt(() => bot.api('conversations.replies', { channel, ts: msg.ts, limit: 200 }));
+      if (rs.ok && (rs.value.messages as HistoryMessage[] | undefined)?.some((x) => x.bot_id === myBot)) {
+        replied++;
+        continue;
+      }
+    }
+    todo.push([t, reply]);
+  }
+  const max = Math.max(1, Number(env.BACKFILL_MAX ?? '') || 15);
+  let asked = 0;
+  const errors: string[] = [];
+  for (const [t, reply] of todo.slice(0, max)) {
+    const r = processed();
+    if (await ask(t, reply, env, c, stepper(r))) asked++;
+    errors.push(...r.errors);
+  }
+  const left = Math.max(0, todo.length - max);
+  const s = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const lines = [
+    asked > 0 ? `📋 asked about ${s(asked, 'message')} from <#${channel}> in <#${env.APPROVAL_CHANNEL}>` : `🤷 nothing new to ask about in <#${channel}>`,
+    already + replied > 0 ? `skipped ${[already ? `${already} already asked about` : '', replied ? `${replied} already replied to` : ''].filter(Boolean).join(', ')}` : '',
+    left > 0 ? `${left} more: send the same command again to continue` : '',
+    errors.length > 0 ? `⚠️ ${errors.join('; ')}` : '',
+  ].filter(Boolean);
+  return lines.join('\n');
 }
 
 // On demand (the ⋯ "Fetch video / clean link" shortcut, or someone else's message pasted into
@@ -192,7 +466,7 @@ export async function runOn(m: Target, env: Env, c: Clients): Promise<string> {
   if (!bot) return '⚠️ needs SLACK_BOT_TOKEN';
   const join = await attempt(() => bot.api('conversations.join', { channel: m.channel }));
   const joined = join.ok && join.value.warning !== 'already_in_channel';
-  const r = await processMessage(m, env, c);
+  const r = await processMessage(m, env, c, { direct: true });
   return runStatus(m.channel, r, joined, join.ok ? undefined : join.error);
 }
 
@@ -216,6 +490,11 @@ export function runStatus(channel: string, r: Processed, joined: boolean, joinEr
 // `message_changed` that attaches the missing unfurl (`prev` = the DM before that change).
 async function handleCommand(msg: SlackEvent, prev: SlackEvent | undefined, env: Env, c: Clients): Promise<void> {
   const dmChannel = msg.channel!;
+  const bf = parseBackfill(msg.text ?? '', Date.now() / 1000);
+  if (bf) {
+    if (prev) return;
+    return dm(dmChannel, 'error' in bf ? `⚠️ ${bf.error}` : await backfill(bf.channel, bf.oldest, env, c), c);
+  }
   const cmd = parseCommand(msg);
   if ('error' in cmd) {
     if (!prev) await dm(dmChannel, `⚠️ ${cmd.error}`, c);
@@ -305,6 +584,20 @@ async function handleReaction(event: SlackEvent, env: Env, c: Clients): Promise<
     return handleNudge(event, env, c);
   }
 
+  // A ✅ / ❌ on an approval card, from anyone in the approval channel.
+  const item = event.item;
+  if (env.APPROVAL_CHANNEL && env.PENDING && item?.channel === env.APPROVAL_CHANNEL && item.ts && event.user) {
+    const verdict = reactionDecision(event.reaction ?? '');
+    const key = verdict ? await env.PENDING.get(cardKey(item.ts)) : null;
+    if (verdict && key) await decide(key, event.user, verdict, env, c);
+    return;
+  }
+
+  // REQUEST_EMOJI on a message, from anyone: unroll it.
+  if (env.REQUEST_EMOJI && event.reaction === env.REQUEST_EMOJI && item?.type === 'message' && item.channel && item.ts && event.user) {
+    return request(item.channel, item.ts, event.user, env, c);
+  }
+
   // Move preview confirm/cancel (owner only).
   if (event.user !== env.OWNER_USER_ID || !env.PENDING) return;
   if (!event.item || event.item.type !== 'message' || !event.item.ts) return;
@@ -359,6 +652,18 @@ function describeTarget(action: PendingAction): string {
 // Message shortcuts (⋯ menu on a message) and the modals they open. Replies inline: a plain
 // ack, a modal's field errors, or (after an awaited `views.open`) an ack within Slack's 3 s.
 export async function handleInteraction(p: Interaction, env: Env, c: Clients, ctx: HandlerContext): Promise<HandlerReply> {
+  // Post / Skip on an approval card: anyone in the (private) approval channel may decide.
+  if (isBlockActions(p) && env.APPROVAL_CHANNEL && p.channel?.id === env.APPROVAL_CHANNEL) {
+    const a = p.actions[0];
+    if (a && (a.action_id === POST_ACTION || a.action_id === SKIP_ACTION) && a.value) {
+      const verdict = a.action_id === POST_ACTION ? 'post' : 'skip';
+      ctx.waitUntil(decide(a.value, p.user.id, verdict, env, c).then(async (done) => {
+        if (!done && p.response_url) await c.say(p.response_url, 'That one was already decided, or it expired.');
+      }));
+    }
+    return;
+  }
+
   if (p.user?.id !== env.OWNER_USER_ID) {
     if (p.response_url) ctx.waitUntil(c.say(p.response_url, '⚠️ slinky only takes commands from its owner'));
     return;
@@ -463,10 +768,10 @@ async function dmUser(userId: string, msg: { text: string; blocks?: unknown[] },
   await logged('DM', bot.in(opened.value).post({ text: msg.text, ...(msg.blocks ? { blocks: msg.blocks } : {}) }));
 }
 
-// Media replies (specs/video-replies.md): for each linked post, one reply in the message's
-// thread with its videos / photos (up to MAX_FILES per message) and its author and text as
-// the comment; the message's first reply also carries the sanitize `note`, if any. While it
-// works, slinky reacts to the message with WORKING_EMOJI. Best-effort: a post whose media
+// Media replies (specs/video-replies.md): for each linked post, one reply in `dest`'s thread
+// with its videos / photos (up to MAX_FILES per message) and its author and text as the
+// comment; the first reply also carries the sanitize `note`, if any. While it works, slinky
+// reacts to `workingOn` (the message, not a preview's card) with WORKING_EMOJI. Best-effort: a post whose media
 // can't be had is logged and skipped. Counts posts and uploads into `r`; a failed upload is a
 // `step` error.
 const MAX_FILES = 4;
@@ -475,23 +780,22 @@ const UA = 'Mozilla/5.0 (compatible; slinky/0.1)';
 const UPLOAD_TIMEOUT_MS = 25_000;
 
 async function replyWithMedia(
-  m: Target,
+  posts: readonly VideoPost[],
+  dest: { channel: string; thread: string },
+  workingOn: { channel: string; ts: string } | null,
   env: Env,
   c: Clients,
   note: string | null,
   r: Processed,
-  step: (what: string, f: () => Promise<unknown>) => Promise<boolean>,
+  step: Step,
 ): Promise<void> {
   const { bot } = c;
-  const hosts = (env.MEDIA_HOSTS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (!bot || hosts.length === 0) return;
-  const posts = videoPosts(m.text, hosts);
   r.posts = posts.length;
-  if (posts.length === 0) return;
+  if (!bot || posts.length === 0) return;
   const maxBytes = (Number(env.MEDIA_MAX_MB) || 25) * 1024 * 1024;
-  const emoji = env.WORKING_EMOJI;
-  const reaction = { channel: m.channel, timestamp: m.ts, name: emoji };
-  const reacted = emoji ? (await attempt(() => bot.api('reactions.add', reaction))).ok : false;
+  const emoji = workingOn ? env.WORKING_EMOJI : undefined;
+  const reaction = workingOn ? { channel: workingOn.channel, timestamp: workingOn.ts, name: emoji } : null;
+  const reacted = emoji && reaction ? (await attempt(() => bot.api('reactions.add', reaction))).ok : false;
   try {
     for (const post of posts) {
       if (r.videos + r.images >= MAX_FILES) return;
@@ -523,7 +827,7 @@ async function replyWithMedia(
       if (files.length === 0) continue;
       const comment = [uploadComment(found.post), r.videos + r.images === 0 ? note ?? '' : ''].filter(Boolean).join('\n');
       const done = await step(`uploading ${name}`, () => bot.with({ timeoutMs: UPLOAD_TIMEOUT_MS }).uploadFiles(files, {
-        channel: m.channel, threadTs: m.thread, ...(comment ? { initialComment: comment } : {}),
+        channel: dest.channel, threadTs: dest.thread, ...(comment ? { initialComment: comment } : {}),
       }));
       if (done) {
         r.videos += videos;
@@ -531,7 +835,7 @@ async function replyWithMedia(
       }
     }
   } finally {
-    if (reacted) await logged('reactions.remove', bot.api('reactions.remove', reaction));
+    if (reacted && reaction) await logged('reactions.remove', bot.api('reactions.remove', reaction));
   }
 }
 

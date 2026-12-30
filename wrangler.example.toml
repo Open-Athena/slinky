@@ -50,6 +50,21 @@ NUDGE_TEXT = ""
 # Optional: comma-sep screenshot image URLs to include in the nudge DM (image blocks).
 NUDGE_IMAGE_URLS = ""
 
+# Approval (specs/approval-and-backfill.md): a private channel's id, with slinky in it. When
+# set, a reply to anyone else's message waits there as a card with a preview; "Post reply" (or
+# ✅ / 👍 on the card) posts it, "Skip" (❌ / 👎) drops it. Empty ⇒ slinky replies directly.
+# The owner's DM `backfill #channel [7d | 2026-12-01]` asks about older messages the same way.
+APPROVAL_CHANNEL = ""
+# Comma-separated channel ids where slinky replies without asking even so (e.g. a test channel).
+AUTO_CHANNELS = ""
+# How long a card waits for a decision (seconds). Default 7 days.
+APPROVAL_TTL_SEC = "604800"
+# Most cards one `backfill` posts; send it again to continue.
+BACKFILL_MAX = "15"
+# A reaction with which anyone asks slinky to unroll a message, right away (e.g. a custom
+# emoji of the app icon). @Slinky in the message or its thread does the same. Empty ⇒ off.
+REQUEST_EMOJI = ""
+
 # KV for pending move previews (preview message ts → action to run on 👍).
 # Create with: wrangler kv namespace create PENDING  (then paste the id below).
 [[kv_namespaces]]

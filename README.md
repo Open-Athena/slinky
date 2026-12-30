@@ -5,6 +5,8 @@ A [Cloudflare Worker] on the [Slack Events API] (+ interactivity) that keeps lin
 - **Sanitize** — strips tracking / impression params (`utm_*`, `fbclid`, `gclid`, YouTube `si`/`is`, X `s`/`t`/`a`, any param on an Instagram link but `img_index`, …). Either edits *your own* messages in place (`chat.update`, user token) or replies to *anyone's* with the cleaned URL (`(sans tracking: …)`, bot token), per `SANITIZE_MODE`.
 - **Media** — uploads the video from a linked X post, or the videos and photos from a linked Instagram post, into the message's thread, quoting the post's author and text, so it plays (or shows) right in Slack.
 - **Enrich** — replies in-thread with a better-unfurling mirror link (X → `fixupx`). Off by default: Slack's own X previews are now better.
+- **Approval** *(optional)* — instead of replying to someone's message directly, ask first in a private admin channel: a card quoting the message, with the exact reply previewed in its thread; anyone there posts it or skips it (button or ✅ / ❌). A `backfill` DM asks about older messages the same way.
+- **Requests** — anyone can ask slinky to unroll a message: react with `REQUEST_EMOJI` (e.g. a `:slinky:` custom emoji), or mention @Slinky in it or in its thread.
 - **Nudge** — react a trigger emoji on a reply that landed in-channel instead of in a thread; slinky DMs the author a friendly "reply in a thread" how-to, so the reminder comes from a bot, not personally from an admin.
 - **Move** — re-post such a stray message into the right thread *as the original author* (customized sender) and delete the original.
 - **Strip** — remove the link-preview cards from one of your own messages (all, or the ones you pick) — Slack's mobile app can't.
@@ -53,6 +55,23 @@ Joining is permanent: from then on slinky handles that channel's messages passiv
 ### Enrich (passive, channel messages)
 
 A link to a host in `ENRICH_HOSTS` gets a threaded bot reply with a mirror URL that unfurls properly. Only the first matching link per message is enriched. Only X has a working mirror (`fixupx`) as of 2026-12: ddinstagram, vxtiktok and rxddit are gone. It's off by default (`ENRICH_HOSTS = ""`): Slack's own preview of an X link now shows the post's author, text and image, and fixupx's card adds its branding without adding anything else.
+
+### Approval (optional)
+
+With `APPROVAL_CHANNEL` set to a private channel's id (slinky must be in it: `/invite @Slinky`), slinky asks there before replying to anyone else's message. Each card shows the channel, poster, a link to the message and the message quoted, with **Post reply** / **Skip** buttons; the reply it would post (videos, photos, the sans-tracking note) appears in the card's thread, exactly as it would be posted. Anyone in the channel decides, by button or by reacting ✅ / 👍 (post) or ❌ / 👎 (skip) on the card, which then says who decided. A card waits `APPROVAL_TTL_SEC` (default 7 days).
+
+Not gated: the owner's own messages, channels in `AUTO_CHANNELS` (e.g. a test channel), and what the owner or anyone else explicitly asks for (the ⋯ shortcut, a pasted link, a request). Every reply posted is remembered for 30 days, so a message is never asked about or replied to twice.
+
+**Backfill**: DM slinky `backfill #channel [7d | 2026-12-01]` (default the last 7 days). It joins the channel if it's public, reads its top-level messages since then, and posts a card for each it would have replied to and hasn't, oldest first, up to `BACKFILL_MAX` (default 15) per run. It DMs back what it did and how many remain; send the same command again to continue.
+
+### Requests
+
+Anyone in a channel slinky is in can ask it to unroll a message, with no approval needed:
+
+- react with `REQUEST_EMOJI` on the message (HCCS: `:slinky:`, the app icon as a custom emoji);
+- mention @Slinky in the message ("cc @Slinky"), or in a reply in its thread: slinky handles the message, and for a thread reply, the thread's parent too.
+
+The request stays where it is, and slinky's reply joins it in the thread, so others see how to ask. A request on a message with a pending approval card posts it ("✅ Requested by …"); a message slinky already replied to is left alone. Mentioning @Slinky in a channel it isn't in makes Slack offer to invite it.
 
 ### Nudge (passive, reaction-triggered)
 
@@ -136,6 +155,11 @@ Each workspace gets its own app and Worker, from its own checkout of this repo: 
 | `WORKING_EMOJI` | — (none) | reaction on a message while its media is fetched (e.g. `hourglass_flowing_sand`) |
 | `PREVIEW_BEFORE_SEND` | `true` | `false` runs move immediately (no 👍 gate) |
 | `PREVIEW_TTL_SEC` | `3600` | how long a pending move preview waits for a reaction |
+| `APPROVAL_CHANNEL` | — (off) | private channel id: ask there before replying to others' messages |
+| `AUTO_CHANNELS` | — | comma-sep channel ids that skip approval |
+| `APPROVAL_TTL_SEC` | `604800` | how long an approval card waits (7 days) |
+| `BACKFILL_MAX` | `15` | most cards one `backfill` DM posts |
+| `REQUEST_EMOJI` | — (off) | reaction shortcode with which anyone asks slinky to unroll a message (e.g. `slinky`) |
 | `NUDGE_EMOJI` | — (off) | reaction shortcode that triggers a thread-nudge DM (e.g. `thread`) |
 | `NUDGERS` | owner | comma-sep user ids allowed to nudge |
 | `NUDGE_TEXT` | built-in | override the nudge DM body (`{author}` interpolated) |

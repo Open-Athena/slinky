@@ -1,0 +1,54 @@
+# Approval channel and backfill
+
+## Why
+
+Slinky replies in threads under other people's messages. In a channel it has just joined, or in a workspace that hasn't seen it yet, a person should be able to check each reply before it goes out. The same check makes it safe to catch up on links posted before slinky joined.
+
+## Approval
+
+Config: `APPROVAL_CHANNEL`, a private channel's ID (HCCS: #slinky-admin) with slinky in it. When set, a reply to someone else's message (the media upload, the "sans tracking" note, an enrich link) is not posted. Slinky asks in that channel first:
+
+1. **The card.** A message in #slinky-admin: the source channel, the poster, a link to the message, and its text quoted. It has two buttons, **Post reply** and **Skip**, and the hint "✅ / 👍 posts, ❌ / 👎 skips".
+2. **The preview.** In the card's thread, the reply exactly as it would be posted: the same files and the same comment.
+3. **The decision.** Any member of #slinky-admin can decide, with a button or a reaction on the card. Post runs the reply under the original message. The card then shows who decided and what happened, and loses its buttons.
+
+Not gated:
+- the owner's own messages (the in-place edit, and replies to them);
+- channels in `AUTO_CHANNELS` (comma-separated IDs, e.g. #slinky-test);
+- what the owner asks for directly (the ⋯ "Fetch video / clean link" shortcut, a pasted link in a DM).
+
+A card waits `APPROVAL_TTL_SEC` (default 7 days) and then expires, along with its buttons.
+
+### Mechanics
+
+- The job is stored in KV (`PENDING`) under `approval:<channel>:<ts>`, the message's own key: the message, the planned reply, the card's text, and once decided, the outcome (kept 30 days, so nothing is asked about or replied to twice). The card's buttons carry that key; `card:<card ts>` maps a card back to it for reactions.
+- The preview is made on the card's own `message` event, not in the call that posts the card. Each card then gets its own Worker invocation for its downloads and uploads, so a backfill of many cards doesn't have to fit in one 30 s `waitUntil`. The job is written before the card is posted; a read that misses it is retried once after 1.5 s.
+- A decision claims the job (`⏳ posting`) before posting, so a second click or reaction finds it decided. Two at the same instant could still both post: KV has no compare-and-swap.
+- Buttons are `block_actions` from the approval channel; they're accepted from anyone there, before the owner-only check that guards the other interactions.
+
+## Requests
+
+Anyone in a channel slinky is in can ask it to unroll a message, with no approval needed, since someone in the channel asked:
+
+- **`REQUEST_EMOJI`** (HCCS: `:slinky:`, the app icon as a custom emoji) as a reaction on the message. A `reaction_added` event carries no text, so slinky reads the message (`conversations.history`, or its thread for a reply).
+- **@Slinky** in a message. Slinky handles that message itself, and in a thread reply also the thread's parent. People may learn to cc Slinky in the message that shares the link. Slinky sees every message in channels it's in (`message.channels` / `message.groups`), so this needs no `app_mentions:read`.
+
+The request and slinky's reply both stay in the thread: deleting someone's "cc" would need the owner's admin token, and the exchange shows others how to ask. A request on a message with a pending card decides the card ("✅ Requested by …"). A message slinky already replied to is left alone: every posted reply is recorded under its `jobKey`.
+
+Forwarding a message to slinky doesn't work: Slack's forward dialog doesn't list app DMs.
+
+## Backfill
+
+A DM to slinky from the owner: `backfill #channel [7d | 2026-12-01]` (default 7 days). Slinky:
+
+1. joins the channel if it's public and slinky isn't in it (a private one needs `/invite @Slinky`);
+2. reads its history since then (`conversations.history`, top-level messages);
+3. keeps messages with something to reply with (a linked X / Instagram post, or tracking params). It skips bots, messages already asked about, and messages slinky already replied to (it checks the threads of messages that have replies);
+4. posts a card for each, oldest first, up to `BACKFILL_MAX` (default 15). Then it DMs back what it did, and how many remain. Sending the same command again continues, since the cards already posted are marked as asked.
+
+Backfill always goes through approval, whatever `AUTO_CHANNELS` says, and needs `APPROVAL_CHANNEL`.
+
+## Not now
+
+- Approving edits to the owner's own messages (they're the owner's).
+- Thread replies in backfill (`conversations.history` returns top-level messages only).
