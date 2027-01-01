@@ -2,7 +2,7 @@
 
 A [Cloudflare Worker] on the [Slack Events API] (+ interactivity) that keeps links clean, previews useful, and threads tidy.
 
-- **Sanitize** — strips tracking / impression params (`utm_*`, `fbclid`, `gclid`, YouTube `si`/`is`, X `s`/`t`/`a`, any param on an Instagram link but `img_index`, …). Either edits *your own* messages in place (`chat.update`, user token) or replies to *anyone's* with the cleaned URL (`(sans tracking: …)`, bot token), per `SANITIZE_MODE`.
+- **Sanitize** — strips tracking / impression params (`utm_*`, `fbclid`, `gclid`, YouTube `si`/`is`, X `s`/`t`/`a`, any param on an Instagram link but `img_index`, …). Replies to *anyone's* message, yours included, with the cleaned URL (`(sans tracking: …)`, bot token), leaving the original as it was; or edits *your own* messages in place (`chat.update`, user token), per `SANITIZE_MODE`.
 - **Media** — uploads the video from a linked X post, or the videos and photos from a linked Instagram post, into the message's thread, quoting the post's author and text, so it plays (or shows) right in Slack.
 - **Enrich** — replies in-thread with a better-unfurling mirror link (X → `fixupx`). Off by default: Slack's own X previews are now better.
 - **Approval** *(optional)* — instead of replying to someone's message directly, ask first in a private admin channel: a card quoting the message, with the exact reply previewed in its thread; anyone there posts it or skips it (button or ✅ / ❌). A `backfill` DM asks about older messages the same way.
@@ -22,8 +22,8 @@ Everything is idempotent and loop-safe: a clean message produces no edit, and th
 `SANITIZE_MODE` picks how a tracking-laden link is handled:
 
 - `edit` — `chat.update` the owner's *own* message in place (user token; carries Slack's "(edited)" tag).
-- `reply` — a threaded `(sans tracking: <clean-url>)` note on *anyone's* message (bot token; no edit tag, additive). This is Ryan's manual habit made first-class.
-- `both` *(default)* — edit the owner's own messages, reply to everyone else's (no redundant double-touch).
+- `reply` *(default)* — a threaded `(sans tracking: <clean-url>)` note on *anyone's* message, the owner's included (bot token; no edit tag, additive). This is Ryan's manual habit made first-class. Both versions stay in the thread, and readers pick: tracking params are ubiquitous, and some may not mind sharing them.
+- `both` — edit the owner's own messages, reply to everyone else's (no redundant double-touch).
 
 The reply suppresses its own unfurl by default (`REPLY_UNFURL=false`) — the point is the clean URL text, not a second preview card. Multiple cleaned URLs in one message are listed comma-separated inside one note.
 
@@ -150,7 +150,7 @@ Each workspace gets its own app and Worker, from its own checkout of this repo: 
 | var | default | meaning |
 | --- | --- | --- |
 | `OWNER_USER_ID` | — | your Slack user id (`Uxxxx`); whose messages self-edit, and who may drive commands |
-| `SANITIZE_MODE` | `both` | `edit` \| `reply` \| `both` |
+| `SANITIZE_MODE` | `reply` | `edit` \| `reply` \| `both` |
 | `REPLY_PREFIX` | `sans tracking: ` | prefix inside the sanitize reply's parens |
 | `REPLY_UNFURL` | `false` | `true` lets the sanitize reply unfurl its URL |
 | `ENRICH_HOSTS` | — (off) | comma-separated hosts to enrich (`x.com,twitter.com`) |

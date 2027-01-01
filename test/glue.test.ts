@@ -111,9 +111,21 @@ describe('handleEvent (passive)', () => {
   const msg = (user: string, text: string) => ({ type: 'message', user, text, channel: 'C0CH', ts: '7.000007' });
   const tracked = 'see https://example.com/a?utm_source=x&id=1';
 
-  it("edits the owner's own message in place (text only)", async () => {
-    const { c, calls } = slack({ 'chat.update': ok() });
+  it("replies to the owner's own message too, by default, leaving it as it was", async () => {
+    const { c, calls } = slack({ 'chat.postMessage': ok({ ts: '8.000008' }) });
     await handleEvent(msg('U0OWNER', tracked), env, c);
+    expect(calls()).toEqual([
+      {
+        as: 'bot', http: 'POST', method: 'chat.postMessage',
+        body: { channel: 'C0CH', text: '(sans tracking: https://example.com/a?id=1)', unfurl_links: false, unfurl_media: false, thread_ts: '7.000007' },
+      },
+    ]);
+  });
+
+  it("with SANITIZE_MODE both, edits the owner's own message in place (text only)", async () => {
+    const e = { ...env, SANITIZE_MODE: 'both' };
+    const { c, calls } = slack({ 'chat.update': ok() });
+    await handleEvent(msg('U0OWNER', tracked), e, c);
     expect(calls()).toEqual([
       { as: 'user', http: 'POST', method: 'chat.update', body: { channel: 'C0CH', ts: '7.000007', text: 'see https://example.com/a?id=1' } },
     ]);

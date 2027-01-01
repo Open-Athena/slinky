@@ -1,7 +1,8 @@
 # Sanitize via reply, not (only) self-edit
 
 > **DONE (2026-09-17).** Implemented as `SANITIZE_MODE = edit | reply | both` (default
-> `both`: edit the owner's own messages, reply to everyone else's). `sanitizeDetailed`
+> `both`: edit the owner's own messages, reply to everyone else's; `reply` since 2026-12-31, so the
+> owner's messages get the same reply as anyone's, both versions left for readers). `sanitizeDetailed`
 > returns the changed URLs; `buildSanitizeReply` renders the `(sans tracking: …)` note
 > (`REPLY_PREFIX`); unfurl suppressed by default (`REPLY_UNFURL`). Verified live in HCCS.
 

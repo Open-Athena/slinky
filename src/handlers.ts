@@ -208,7 +208,7 @@ function stepper(r: Processed): Step {
 // What slinky would do about a message: `edit` is the owner's own message with its tracking
 // params stripped (in place); `reply` is what goes in its thread.
 export function planReply(m: Target, env: Env): { edit: string | null; reply: Reply } {
-  const mode = (env.SANITIZE_MODE || 'both') as SanitizeMode;
+  const mode = (env.SANITIZE_MODE || 'reply') as SanitizeMode;
   const { text: cleaned, changed } = sanitizeDetailed(m.text);
   const isOwner = m.user === env.OWNER_USER_ID;
   const edit = changed.length > 0 && (mode === 'edit' || mode === 'both') && isOwner ? cleaned : null;

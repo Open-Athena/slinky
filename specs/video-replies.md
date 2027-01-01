@@ -20,7 +20,7 @@ On a channel message (anyone's) that links to an X or Instagram post, slinky rep
 - **Working reaction.** While slinky fetches a message's media, the message carries a `WORKING_EMOJI` reaction (`hourglass_flowing_sand` in `wrangler.toml`; a custom emoji's name works too), removed when done. Needs `reactions:write`.
 - **Enrich.** A message that got media gets no enrich mirror reply as well: the comment already carries the text. Enrich is off by default now anyway (`ENRICH_HOSTS = ""`): its Instagram, TikTok and Reddit mirrors are dead (ddinstagram doesn't resolve, vxtiktok was shut down after a legal request, rxddit returns 502), and Slack's own X preview beats fixupx's card, which adds its branding and nothing else.
 - **Failures** (login wall, a blocked source, too big) are logged and otherwise silent. The on-demand runs (`runOn`) report them.
-- **Sanitize**: when a message gets media, sanitize's `(sans tracking: …)` note goes on its own line of the first reply's comment, above the quote, rather than in a separate reply. X share links nearly always carry `?s=…&t=…`, so separate replies would double up on most X links. The owner's own messages are still edited in place, as before.
+- **Sanitize**: when a message gets media, sanitize's `(sans tracking: …)` note goes on its own line of the first reply's comment, above the quote, rather than in a separate reply. X share links nearly always carry `?s=…&t=…`, so separate replies would double up on most X links. With `SANITIZE_MODE = both`, the owner's own messages are edited in place instead; the default, `reply`, treats them like anyone's.
 
 ## Sources (researched 2026-12-28; raw responses in `tmp/video-research/`)
 

@@ -113,18 +113,21 @@ describe('interactions', () => {
 
   it('runs the fetch-video shortcut in the background, and says what it did', async () => {
     const msg = { ...message, text: 'https://example.com/?utm_source=x', thread_ts: '4.000004' };
-    // The owner's own message: edited in place, no reply.
+    // The owner's own message, replied to in its thread like anyone's.
     expect(await run(signed(shortcut('fetch_video', 'U0OWNER', msg), FORM), {
       'conversations.join': ok({ warning: 'already_in_channel' }),
-      'chat.update': ok(),
+      'chat.postMessage': ok({ ts: '5.000006' }),
     })).toEqual({
       status: 200,
       body: '',
       calls: [
         { as: 'bot', http: 'POST', method: 'conversations.join', body: { channel: 'C0CH' } },
-        { as: 'user', http: 'POST', method: 'chat.update', body: { channel: 'C0CH', ts: '5.000005', text: 'https://example.com/' } },
+        {
+          as: 'bot', http: 'POST', method: 'chat.postMessage',
+          body: { channel: 'C0CH', text: '(sans tracking: https://example.com/)', unfurl_links: false, unfurl_media: false, thread_ts: '4.000004' },
+        },
       ],
-      said: [{ response_type: 'ephemeral', text: '✏️ removed tracking params from your message' }],
+      said: [{ response_type: 'ephemeral', text: '🧹 replied with the clean URL' }],
     });
   });
 

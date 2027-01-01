@@ -5,7 +5,7 @@ export interface Env {
   SLACK_USER_TOKEN: string;     // secret — xoxp, edits as you / deletes as admin
   SLACK_BOT_TOKEN?: string;     // secret — xoxb, replies / previews / nudge DMs / move re-posts
   OWNER_USER_ID: string;        // var    — the app owner's Slack user id (Uxxxx)
-  SANITIZE_MODE?: string;       // var    — edit | reply | both (default: both)
+  SANITIZE_MODE?: string;       // var    — edit | reply | both (default: reply)
   REPLY_PREFIX?: string;        // var    — sanitize-reply prefix (default: "sans tracking: ")
   REPLY_UNFURL?: string;        // var    — "true" to let the sanitize reply unfurl
   ENRICH_HOSTS?: string;        // var    — comma-separated hosts to enrich

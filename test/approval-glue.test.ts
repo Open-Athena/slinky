@@ -69,11 +69,9 @@ describe('approval', () => {
     const { c, calls } = slack({ 'chat.update': ok(), 'chat.postMessage': ok({ ts: '8.000008' }) }, { ...e, AUTO_CHANNELS: 'C0TEST' });
     await handleEvent({ ...msg, user: 'U0OWNER' }, e, c);
     await handleEvent({ ...msg, channel: 'C0TEST' }, { ...e, AUTO_CHANNELS: 'C0TEST' }, c);
-    expect(calls()).toEqual([
-      { as: 'user', http: 'POST', method: 'chat.update', body: { channel: 'C0CH', ts: '7.000007', text: 'see https://example.com/a?id=1' } },
-      noteIn('C0TEST', '7.000007'),
-    ]);
+    expect(calls()).toEqual([noteIn('C0CH', '7.000007'), noteIn('C0TEST', '7.000007')]);
     expect(entries()).toEqual({
+      [key]: { value: { target: { ...target, user: 'U0OWNER' }, reply, text: '', decided: 'posted' }, ttl: MONTH },
       'approval:C0TEST:7.000007': { value: { target: { ...target, channel: 'C0TEST' }, reply, text: '', decided: 'posted' }, ttl: MONTH },
     });
   });
@@ -311,9 +309,9 @@ describe("the owner's forwards", () => {
     ]);
   });
 
-  it('of their own message, strip its tracking params in place, as for any of theirs', async () => {
+  it('of their own message, with SANITIZE_MODE both, strip its tracking params in place', async () => {
     const { kv } = fakeKV();
-    const e = { ...base, PENDING: kv } as Env;
+    const e = { ...base, PENDING: kv, SANITIZE_MODE: 'both' } as Env;
     const { c, calls } = slack(unreadable, e);
     await handleEvent(forwardFrom('U0OWNER'), e, c);
     expect(calls()).toEqual([

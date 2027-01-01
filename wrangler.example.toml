@@ -14,11 +14,11 @@ port = 8931
 # The app owner's Slack user id (Uxxxx, per workspace): whose own messages get edited in
 # place, and who may drive the move/strip commands (shortcuts, DM).
 OWNER_USER_ID = "<Uxxxx>"
-# How the passive sanitizer acts: edit | reply | both (default: both).
+# How the passive sanitizer acts: edit | reply | both (default: reply).
 #   edit  — chat.update the owner's own message in place (needs SLACK_USER_TOKEN)
-#   reply — threaded `(sans tracking: …)` note on anyone's message (needs SLACK_BOT_TOKEN)
+#   reply — threaded `(sans tracking: …)` note on anyone's message, the owner's included (needs SLACK_BOT_TOKEN)
 #   both  — edit owner's own, reply to everyone else's
-SANITIZE_MODE = "both"
+SANITIZE_MODE = "reply"
 # Prefix for the sanitize reply note, inside the parens. Trailing space intentional.
 REPLY_PREFIX = "sans tracking: "
 # "true" lets the sanitize reply unfurl its cleaned URL; default suppresses (text, not a card).
