@@ -400,8 +400,8 @@ async function unrollForwarded(m: Target, by: string, here: { channel: string; t
   const { bot } = c;
   if (!bot) return '⚠️ needs SLACK_BOT_TOKEN';
   const owner = by === env.OWNER_USER_ID;
-  const { reply } = planReply(m, env);
-  if (!hasReply(reply)) return NOTHING_TO_DO;
+  const { edit, reply } = planReply(m, env);
+  if (!hasReply(reply) && edit === null) return NOTHING_TO_DO;
   const kv = env.PENDING;
   const key = jobKey(m.channel, m.ts);
   const job = kv ? await getJob(kv, key) : null;
@@ -417,9 +417,13 @@ async function unrollForwarded(m: Target, by: string, here: { channel: string; t
   const thread = await threadOf(m.channel, m.thread, c);
   if (!thread.readable) {
     const r = processed();
-    await deliver(reply, { channel: here.channel, thread: here.ts }, here, env, c, r, stepper(r));
-    const hint = owner ? ` (\`/invite @Slinky\` there to reply in its thread)` : '';
-    return [delivered(r) ? `📬 I'm not in <#${m.channel}>, so I replied here${hint}` : '', runStatus(here.channel, r, false)].filter(Boolean).join('\n');
+    const step = stepper(r);
+    if (edit !== null) r.edited = await step('sanitize edit', () => c.user.api('chat.update', { channel: m.channel, ts: m.ts, text: edit }));
+    if (hasReply(reply)) await deliver(reply, { channel: here.channel, thread: here.ts }, here, env, c, r, step);
+    const dmSource = m.channel.startsWith('D');
+    const hint = owner && !dmSource ? ` (\`/invite @Slinky\` there to reply in its thread)` : '';
+    const why = dmSource ? "that's from a DM I'm not in" : `I'm not in <#${m.channel}>`;
+    return [delivered(r) ? `📬 ${why}, so I replied here${hint}` : '', runStatus(here.channel, r, false)].filter(Boolean).join('\n');
   }
   if (m.thread === m.ts && (await repliedIn(thread.replies, c))) return `✔️ already unrolled in ${await threadLink(m, c)}`;
   if (kv && job && !job.decided) {

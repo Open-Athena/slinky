@@ -283,6 +283,46 @@ describe('DMs from anyone but the owner', () => {
 });
 
 describe("the owner's forwards", () => {
+  const forwardFrom = (author: string) => ({
+    type: 'message', channel_type: 'im', channel: 'D0OWN', user: 'U0OWNER', ts: '8.000001', text: '',
+    attachments: [{ is_share: true, is_msg_unfurl: true, channel_id: 'D0SELF', ts: '6.000006', author_id: author, text: tracked }],
+  });
+  const unreadable = {
+    'conversations.join': fail('method_not_supported_for_channel_type'),
+    'conversations.replies': fail('channel_not_found'),
+    'chat.postMessage': ok({ ts: '8.000002' }),
+    'chat.update': ok(),
+  };
+  const ownStatus = (text: string) => ({ as: 'bot', http: 'POST', method: 'chat.postMessage', body: { channel: 'D0OWN', text, unfurl_links: false, unfurl_media: false } });
+  const tried = [
+    { as: 'bot', http: 'POST', method: 'conversations.join', body: { channel: 'D0SELF' } },
+    readThreadOf('D0SELF', '6.000006'),
+  ];
+
+  it("of someone's message in a DM slinky isn't in, reply in slinky's DM", async () => {
+    const { kv } = fakeKV();
+    const e = { ...base, PENDING: kv } as Env;
+    const { c, calls } = slack(unreadable, e);
+    await handleEvent(forwardFrom('U0ANN'), e, c);
+    expect(calls()).toEqual([
+      ...tried,
+      noteIn('D0OWN', '8.000001'),
+      ownStatus("📬 that's from a DM I'm not in, so I replied here\n🧹 replied with the clean URL"),
+    ]);
+  });
+
+  it('of their own message, strip its tracking params in place, as for any of theirs', async () => {
+    const { kv } = fakeKV();
+    const e = { ...base, PENDING: kv } as Env;
+    const { c, calls } = slack(unreadable, e);
+    await handleEvent(forwardFrom('U0OWNER'), e, c);
+    expect(calls()).toEqual([
+      ...tried,
+      { as: 'user', http: 'POST', method: 'chat.update', body: { channel: 'D0SELF', ts: '6.000006', text: 'see https://example.com/a?id=1' } },
+      ownStatus('✏️ removed tracking params from your message'),
+    ]);
+  });
+
   it('unroll even their own message (rather than strip its previews)', async () => {
     const { kv } = fakeKV();
     const e = { ...base, PENDING: kv, MEDIA_HOSTS: 'x.com' } as Env;
