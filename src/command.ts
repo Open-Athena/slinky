@@ -7,8 +7,10 @@
 //   - a message shortcut ("Remove link previews" / "Move to thread…" in a message's ⋯ menu),
 //     whose payload carries the whole message;
 //   - a DM to slinky with the message's link pasted in: one link (plus an optional caption)
-//     strips it; a second link — a message in the destination thread — moves it there. (Slack's
-//     forward dialog doesn't list app DMs, so pasting a link is the DM path.)
+//     strips it; a second link — a message in the destination thread — moves it there.
+// A message forwarded to slinky is unrolled (its linked posts' media, in its thread), or moved
+// if the forward's caption links a destination thread. (Slack's forward dialog lists app DMs,
+// verified 2026-12-31.)
 // Pure parsers with exact-equality tests; the Slack glue lives in index.ts.
 //
 // A DM to slinky is a command; a channel message is passive sanitize/enrich/nudge.
@@ -141,7 +143,8 @@ export function selectCards(cards: readonly Card[], spec: StripSpec): { keep: Ca
 }
 
 // Messages described by a DM's attachments: unfurls of pasted message links
-// (`is_msg_unfurl`), or a forwarded message (`is_share`, if Slack ever delivers one).
+// (`is_msg_unfurl`), or a forwarded message (`is_share`; also `is_msg_unfurl`, and arrives with
+// the DM, whose own text is the forward's caption).
 export function attachedMessages(cards: readonly Card[] | undefined): MessageInfo[] {
   const out: MessageInfo[] = [];
   for (const c of cards ?? []) {
@@ -151,8 +154,11 @@ export function attachedMessages(cards: readonly Card[] | undefined): MessageInf
       : c.from_url ? permalinkToRef(c.from_url) : null;
     if (!ref) continue;
     const blocks = c.message_blocks?.[0]?.message?.blocks ?? c.blocks;
+    // A forwarded thread reply's `from_url` carries its parent's `thread_ts=`.
+    const thread = c.from_url ? permalinkThread(c.from_url)?.thread_ts : undefined;
     out.push({
       ref,
+      ...(thread && thread !== ref.ts ? { threadTs: thread } : {}),
       ...(c.author_id ? { authorId: c.author_id } : {}),
       text: c.text ?? '',
       ...(blocks && blocks.length > 0 ? { blocks } : {}),
@@ -179,15 +185,17 @@ export function mentionAuthors(blocks: readonly unknown[] | undefined): Map<stri
 }
 
 export type Command =
+  | { op: 'unroll'; source: MessageInfo }
   | { op: 'strip'; source: MessageInfo; spec: StripSpec }
   | { op: 'move'; source: MessageInfo; target: { channel: string; thread_ts: string } }
   | { error: string };
 
-export const COMMAND_HELP = 'paste a message link to remove its link previews (add `2`, `1,3`, or a URL/title fragment to remove only some), or paste a stray message\'s link followed by a link into the destination thread to move it there';
+export const COMMAND_HELP = 'forward me a message to unroll it, paste a message link to remove its link previews (add `2`, `1,3`, or a URL/title fragment to remove only some), or paste a stray message\'s link followed by a link into the destination thread to move it there';
 
 // Parse a DM to slinky. The first referenced message (a forwarded one, else the first pasted
-// link) is the source; a further pasted link makes it a move into that link's thread,
-// otherwise it's a strip and the rest of the text is the strip caption.
+// link) is the source; a further pasted link makes it a move into that link's thread.
+// Otherwise a forwarded message is unrolled, and a pasted one stripped, the rest of the text
+// being the strip caption.
 export function parseCommand(msg: { text?: string; attachments?: Card[]; blocks?: unknown[] }): Command {
   const text = msg.text ?? '';
   const attached = attachedMessages(msg.attachments);
@@ -209,16 +217,17 @@ export function parseCommand(msg: { text?: string; attachments?: Card[]; blocks?
 
   const targetUrl = share ? links[0] : links[1];
   if (targetUrl) return { op: 'move', source, target: permalinkThread(targetUrl)! };
+  if (share) return { op: 'unroll', source };
   return { op: 'strip', source, spec: parseStripCaption(withoutPermalinks(text)) };
 }
 
-// Whether slinky has what it needs to run a command: the source's author (strip refuses others'
-// messages; move re-posts as them) and its content (a strip re-sends it with the edit, a move
-// re-posts it). The content arrives with Slack's unfurl of the pasted link, which may land
-// after the DM itself.
+// Whether slinky has what it needs to run a command: the source's content (a strip re-sends
+// it with the edit, a move re-posts it, an unroll reads its links) and, but for an unroll, its
+// author (strip refuses others' messages; move re-posts as them). The content arrives with
+// Slack's unfurl of the pasted link, which may land after the DM itself.
 export function commandReady(cmd: Command): boolean {
   if ('error' in cmd) return false;
-  return cmd.source.text !== undefined && !!cmd.source.authorId;
+  return cmd.source.text !== undefined && (cmd.op === 'unroll' || !!cmd.source.authorId);
 }
 
 function sameRef(a: MessageRef, b: MessageRef): boolean {

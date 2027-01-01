@@ -22,6 +22,7 @@ import {
   cardJobKey,
   cardKey,
   cardText,
+  dmHint,
   hasReply,
   jobKey,
   parseBackfill,
@@ -32,10 +33,12 @@ import {
 } from './approval';
 import { betterPreviewUrl } from './enrich';
 import {
+  attachedMessages,
   cardUrl,
   commandReady,
   parseCommand,
   permalinkThread,
+  permalinkToRef,
   previewCards,
   selectCards,
   textPermalinks,
@@ -114,6 +117,7 @@ export async function handleEvent(event: SlackEvent, env: Env, c: Clients): Prom
 
   // A DM to slinky from the owner is a command. Slack attaches the unfurl of a pasted link
   // asynchronously, as a `message_changed`, so a command may only become runnable then.
+  // Anyone else's DM is a request (`handleDM`). A DM never takes the channel paths below.
   if (event.channel_type === 'im') {
     if (event.user === env.OWNER_USER_ID && !event.bot_id && !event.subtype) {
       return handleCommand(event, undefined, env, c);
@@ -122,6 +126,8 @@ export async function handleEvent(event: SlackEvent, env: Env, c: Clients): Prom
     if (event.subtype === 'message_changed' && msg && msg.user === env.OWNER_USER_ID && !msg.bot_id) {
       return handleCommand({ ...msg, channel: event.channel }, event.previous_message, env, c);
     }
+    if (event.user && !event.bot_id && !event.subtype) return handleDM(event, env, c);
+    return;
   }
 
   // Slinky's own approval card, just posted: make its preview, in this invocation of its own.
@@ -367,7 +373,8 @@ async function close(job: Job, key: string, outcome: string, env: Env, c: Client
 
 // Someone asked for a message to be unrolled (REQUEST_EMOJI on it, or @Slinky in its thread):
 // reply now, without asking, since someone in the channel asked. A pending card for it is
-// decided as posted; a message slinky already replied to is left alone.
+// decided as posted; a message slinky already replied to (recorded, or in its thread) is left
+// alone.
 async function request(channel: string, ts: string, by: string, env: Env, c: Clients): Promise<void> {
   if (channel === env.APPROVAL_CHANNEL) return;
   const kv = env.PENDING;
@@ -379,12 +386,62 @@ async function request(channel: string, ts: string, by: string, env: Env, c: Cli
     return;
   }
   const m = await fetchMessage(channel, ts, c);
-  if (m) await processMessage(m, env, c, { direct: true });
+  if (!m) return;
+  if ((m.replyCount ?? 0) > 0 && (await repliedIn((await threadOf(channel, ts, c)).replies, c))) return;
+  await processMessage(m, env, c, { direct: true });
+}
+
+// A message forwarded to slinky (or its link pasted, by anyone but the owner): unroll it in its
+// thread, as a request would, unless that's been done or decided; a pending card is decided as
+// requested. The owner's forward joins a public channel first, as the ⋯ shortcut does, and
+// overrides a skip. If slinky can't read the channel, it replies under the DM'd message
+// (`here`) instead. Returns a status line for the DM.
+async function unrollForwarded(m: Target, by: string, here: { channel: string; ts: string }, env: Env, c: Clients): Promise<string> {
+  const { bot } = c;
+  if (!bot) return '⚠️ needs SLACK_BOT_TOKEN';
+  const owner = by === env.OWNER_USER_ID;
+  const { reply } = planReply(m, env);
+  if (!hasReply(reply)) return NOTHING_TO_DO;
+  const kv = env.PENDING;
+  const key = jobKey(m.channel, m.ts);
+  const job = kv ? await getJob(kv, key) : null;
+  const skipped = !!job?.decided?.startsWith('⏭');
+  if (job?.decided && !(owner && skipped)) {
+    return skipped ? "⏭ that one was skipped in the approval channel, so I won't reply to it" : `✔️ already unrolled in ${await threadLink(m, c)}`;
+  }
+  let joined = false;
+  if (owner) {
+    const j = await attempt(() => bot.api('conversations.join', { channel: m.channel }));
+    joined = j.ok && j.value.warning !== 'already_in_channel';
+  }
+  const thread = await threadOf(m.channel, m.thread, c);
+  if (!thread.readable) {
+    const r = processed();
+    await deliver(reply, { channel: here.channel, thread: here.ts }, here, env, c, r, stepper(r));
+    const hint = owner ? ` (\`/invite @Slinky\` there to reply in its thread)` : '';
+    return [delivered(r) ? `📬 I'm not in <#${m.channel}>, so I replied here${hint}` : '', runStatus(here.channel, r, false)].filter(Boolean).join('\n');
+  }
+  if (m.thread === m.ts && (await repliedIn(thread.replies, c))) return `✔️ already unrolled in ${await threadLink(m, c)}`;
+  if (kv && job && !job.decided) {
+    await decide(key, by, 'post', env, c, 'Requested by');
+    const outcome = (await getJob(kv, key))?.decided ?? '';
+    return outcome.startsWith('✅') ? `✅ replied in ${await threadLink(m, c)}` : outcome;
+  }
+  const r = await processMessage(m, env, c, { direct: true });
+  return [delivered(r) ? `✅ replied in ${await threadLink(m, c)}` : '', runStatus(m.channel, r, joined)].filter(Boolean).join('\n');
+}
+
+const NOTHING_TO_DO = '🤷 nothing to do: no tracking params, videos, or links to enrich';
+
+// `<permalink|its thread>`, or just "its thread".
+async function threadLink(m: Target, c: Clients): Promise<string> {
+  const link = c.bot ? await attempt(() => c.bot!.in(m.channel).permalink(m.thread)) : null;
+  return link?.ok ? `<${link.value}|its thread>` : 'its thread';
 }
 
 // A message by its ts: a top-level one from history, else (a thread reply) from its thread.
 interface HistoryMessage { ts: string; user?: string; text?: string; thread_ts?: string; subtype?: string; bot_id?: string; reply_count?: number; files?: unknown[] }
-async function fetchMessage(channel: string, ts: string, c: Clients): Promise<Target | null> {
+async function fetchMessage(channel: string, ts: string, c: Clients): Promise<(Target & { replyCount?: number }) | null> {
   const { bot } = c;
   if (!bot) return null;
   const at = { channel, latest: ts, oldest: ts, inclusive: true, limit: 1 };
@@ -395,8 +452,24 @@ async function fetchMessage(channel: string, ts: string, c: Clients): Promise<Ta
     msg = t.ok ? (t.value.messages as HistoryMessage[] | undefined)?.find((x) => x.ts === ts) : undefined;
   }
   if (!msg?.text) return null;
-  return { ...(msg.user ? { user: msg.user } : {}), text: msg.text, channel, ts, thread: msg.thread_ts ?? ts };
+  return {
+    ...(msg.user ? { user: msg.user } : {}), text: msg.text, channel, ts, thread: msg.thread_ts ?? ts,
+    ...(msg.reply_count ? { replyCount: msg.reply_count } : {}),
+  };
 }
+
+// A thread's replies. Reading it fails if slinky isn't in the channel, so `readable` also says
+// whether slinky can reply there.
+async function threadOf(channel: string, ts: string, c: Clients): Promise<{ readable: boolean; replies: HistoryMessage[] }> {
+  const rs = await attempt(() => c.bot!.api('conversations.replies', { channel, ts, limit: 200 }));
+  if (!rs.ok) return { readable: false, replies: [] };
+  return { readable: true, replies: ((rs.value.messages as HistoryMessage[] | undefined) ?? []).filter((x) => x.ts !== ts) };
+}
+
+const repliedIn = async (replies: readonly HistoryMessage[], c: Clients): Promise<boolean> => {
+  const mine = (await me(c))?.botId;
+  return !!mine && replies.some((x) => x.bot_id === mine);
+};
 
 // `backfill #channel [since]`: ask about each message since then that slinky would reply to
 // and hasn't (oldest first, up to BACKFILL_MAX). Returns a status line for the owner's DM.
@@ -419,7 +492,6 @@ export async function backfill(channel: string, oldest: number, env: Env, c: Cli
     if (!cursor) break;
   }
   msgs.sort((a, b) => Number(a.ts) - Number(b.ts));
-  const myBot = (await me(c))?.botId;
   let already = 0;
   let replied = 0;
   let unrolled = 0;
@@ -435,9 +507,8 @@ export async function backfill(channel: string, oldest: number, env: Env, c: Cli
     }
     // Its thread: slinky already replied, or (for a linked post) someone already posted its media.
     if ((msg.reply_count ?? 0) > 0) {
-      const rs = await attempt(() => bot.api('conversations.replies', { channel, ts: msg.ts, limit: 200 }));
-      const replies = rs.ok ? ((rs.value.messages as HistoryMessage[] | undefined) ?? []).filter((x) => x.ts !== msg.ts) : [];
-      if (myBot && replies.some((x) => x.bot_id === myBot)) {
+      const { replies } = await threadOf(channel, msg.ts, c);
+      if (await repliedIn(replies, c)) {
         replied++;
         continue;
       }
@@ -498,7 +569,32 @@ export function runStatus(channel: string, r: Processed, joined: boolean, joinEr
       ? `⚠️ ${r.errors.join('; ')}${joinError ? ` (couldn't join <#${channel}>: ${joinError}; if it's private, \`/invite @Slinky\` there)` : ''}`
       : '',
   ].filter(Boolean);
-  return lines.length > 0 ? lines.join('\n') : '🤷 nothing to do: no tracking params, videos, or links to enrich';
+  return lines.length > 0 ? lines.join('\n') : NOTHING_TO_DO;
+}
+
+// A DM to slinky from anyone but the owner (only the owner has commands): a forwarded message,
+// or a pasted message link, is unrolled in its thread (`unrollForwarded`); the DM's own links
+// are unrolled in the DM; anything else gets a hint.
+async function handleDM(event: SlackEvent, env: Env, c: Clients): Promise<void> {
+  const here = { channel: event.channel!, ts: event.ts! };
+  const text = event.text ?? '';
+  const fwd = attachedMessages(event.attachments)[0];
+  const link = fwd ? undefined : textPermalinks(text)[0];
+  let m: Target | null = null;
+  if (fwd) {
+    m = { ...(fwd.authorId ? { user: fwd.authorId } : {}), text: fwd.text ?? '', channel: fwd.ref.channel, ts: fwd.ref.ts, thread: fwd.threadTs ?? fwd.ref.ts };
+  } else if (link) {
+    const ref = permalinkToRef(link)!;
+    m = await fetchMessage(ref.channel, ref.ts, c);
+    if (!m) return dm(here.channel, "⚠️ I can't see that message: I'm not in its channel", c);
+  }
+  if (m) return dm(here.channel, await unrollForwarded(m, event.user!, here, env, c), c);
+  const mine: Target = { user: event.user!, text, channel: here.channel, ts: here.ts, thread: here.ts };
+  if (hasReply(planReply(mine, env).reply)) {
+    await processMessage(mine, env, c, { direct: true });
+    return;
+  }
+  return dm(here.channel, dmHint(list(env.MEDIA_HOSTS)), c);
 }
 
 // Run a DM command exactly once: when it first becomes runnable — on the DM itself, or on the
@@ -512,11 +608,23 @@ async function handleCommand(msg: SlackEvent, prev: SlackEvent | undefined, env:
   }
   const cmd = parseCommand(msg);
   if ('error' in cmd) {
-    if (!prev) await dm(dmChannel, `⚠️ ${cmd.error}`, c);
-    return;
+    if (prev) return;
+    // No message to act on: the DM's own links are unrolled in the DM.
+    const mine: Target = { ...(msg.user ? { user: msg.user } : {}), text: msg.text ?? '', channel: dmChannel, ts: msg.ts!, thread: msg.ts! };
+    if (hasReply(planReply(mine, env).reply)) {
+      await processMessage(mine, env, c, { direct: true });
+      return;
+    }
+    return dm(dmChannel, `⚠️ ${cmd.error}`, c);
   }
   if (!commandReady(cmd)) return;
   if (prev && commandReady(parseCommand(prev))) return; // already ran on an earlier version
+
+  if (cmd.op === 'unroll') {
+    const { ref, text, authorId, threadTs } = cmd.source;
+    const m: Target = { ...(authorId ? { user: authorId } : {}), text: text ?? '', channel: ref.channel, ts: ref.ts, thread: threadTs ?? ref.ts };
+    return dm(dmChannel, await unrollForwarded(m, msg.user!, { channel: dmChannel, ts: msg.ts! }, env, c), c);
+  }
 
   if (cmd.op === 'strip') {
     const { ref, text, authorId, threadTs } = cmd.source;

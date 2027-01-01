@@ -6,12 +6,12 @@ A [Cloudflare Worker] on the [Slack Events API] (+ interactivity) that keeps lin
 - **Media** — uploads the video from a linked X post, or the videos and photos from a linked Instagram post, into the message's thread, quoting the post's author and text, so it plays (or shows) right in Slack.
 - **Enrich** — replies in-thread with a better-unfurling mirror link (X → `fixupx`). Off by default: Slack's own X previews are now better.
 - **Approval** *(optional)* — instead of replying to someone's message directly, ask first in a private admin channel: a card quoting the message, with the exact reply previewed in its thread; anyone there posts it or skips it (button or ✅ / ❌). A `backfill` DM asks about older messages the same way.
-- **Requests** — anyone can ask slinky to unroll a message: react with `REQUEST_EMOJI` (e.g. a `:slinky:` custom emoji), or mention @Slinky in it or in its thread.
+- **Requests** — anyone can ask slinky to unroll a message: react with `REQUEST_EMOJI` (e.g. a `:slinky:` custom emoji), mention @Slinky in it or in its thread, or forward it to slinky.
 - **Nudge** — react a trigger emoji on a reply that landed in-channel instead of in a thread; slinky DMs the author a friendly "reply in a thread" how-to, so the reminder comes from a bot, not personally from an admin.
 - **Move** — re-post such a stray message into the right thread *as the original author* (customized sender) and delete the original.
 - **Strip** — remove the link-preview cards from one of your own messages (all, or the ones you pick) — Slack's mobile app can't.
 
-Move and strip act on an existing message, invoked from its **⋯ menu** (message shortcuts — desktop and mobile) or by **pasting its link into a DM to slinky**. (Forwarding doesn't work: Slack's forward dialog doesn't list app DMs.) The passive behaviors (sanitize, media, enrich) can be run the same ways on demand: the ⋯ menu's **Fetch video / clean link**, or a pasted link to someone else's message.
+Move and strip act on an existing message, invoked from its **⋯ menu** (message shortcuts — desktop and mobile) or by **pasting its link into a DM to slinky**. The passive behaviors (sanitize, media, enrich) can be run the same ways on demand: the ⋯ menu's **Fetch video / clean link**, a pasted link to someone else's message, or any message **forwarded to slinky**.
 
 Everything is idempotent and loop-safe: a clean message produces no edit, and the Worker ignores Slack retries and any message carrying a subtype or `bot_id` (so its own edits/replies/previews never re-fire). Commands are owner-gated.
 
@@ -49,7 +49,7 @@ Slack only plays video inline for a few providers (YouTube, Vimeo, …): an X li
 
 ### On demand: "Fetch video / clean link"
 
-The passive behaviors only see channels slinky is in. To run them on any message, use its ⋯ menu's **Fetch video / clean link**, or paste a link to it into a DM to slinky (a link to one of *your* messages is a strip command instead). Slinky joins the channel first if it's public and slinky isn't in it (`channels:join`), then sanitizes / uploads media / enriches as it would have passively, replying in the message's thread. It tells you what it did (an ephemeral note for the shortcut, a DM reply for a pasted link), including why it did nothing. A private channel still needs `/invite @Slinky`.
+The passive behaviors only see channels slinky is in. To run them on any message, use its ⋯ menu's **Fetch video / clean link**, forward it to slinky, or paste a link to it into a DM to slinky (a pasted link to one of *your* messages is a strip command instead). Slinky joins the channel first if it's public and slinky isn't in it (`channels:join`), then sanitizes / uploads media / enriches as it would have passively, replying in the message's thread. It tells you what it did (an ephemeral note for the shortcut, a DM reply for a forward or pasted link), including why it did nothing. A private channel still needs `/invite @Slinky`.
 
 Joining is permanent: from then on slinky handles that channel's messages passively too. There's no auto-join of every public channel yet; `channels:read` is granted for that.
 
@@ -70,9 +70,12 @@ Not gated: the owner's own messages, channels in `AUTO_CHANNELS` (e.g. a test ch
 Anyone in a channel slinky is in can ask it to unroll a message, with no approval needed:
 
 - react with `REQUEST_EMOJI` on the message (HCCS: `:slinky:`, the app icon as a custom emoji);
-- mention @Slinky in the message ("cc @Slinky"), or in a reply in its thread: slinky handles the message, and for a thread reply, the thread's parent too.
+- mention @Slinky in the message ("cc @Slinky"), or in a reply in its thread: slinky handles the message, and for a thread reply, the thread's parent too;
+- forward the message to slinky (Slack's forward dialog lists it as **Slinky Bot**), or paste its link in a DM to slinky. Slinky replies in the message's thread and DMs back where; if it isn't in that channel, it replies in the DM instead.
 
-The request stays where it is, and slinky's reply joins it in the thread, so others see how to ask. A request on a message with a pending approval card posts it ("✅ Requested by …"); a message slinky already replied to is left alone. Mentioning @Slinky in a channel it isn't in makes Slack offer to invite it.
+The request stays where it is, and slinky's reply joins it in the thread, so others see how to ask. A request on a message with a pending approval card posts it ("✅ Requested by …"); a message slinky already replied to (or whose card was skipped) is left alone. Mentioning @Slinky in a channel it isn't in makes Slack offer to invite it.
+
+A DM to slinky with links of its own gets its reply in the DM; any other DM gets a hint. Only the owner's DMs are commands (below); the owner's forward also joins a public channel first, and overrides a skipped card.
 
 ### Nudge (passive, reaction-triggered)
 

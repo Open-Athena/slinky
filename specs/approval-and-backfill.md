@@ -33,10 +33,11 @@ Anyone in a channel slinky is in can ask it to unroll a message, with no approva
 
 - **`REQUEST_EMOJI`** (HCCS: `:slinky:`, the app icon as a custom emoji) as a reaction on the message. A `reaction_added` event carries no text, so slinky reads the message (`conversations.history`, or its thread for a reply).
 - **@Slinky** in a message. Slinky handles that message itself, and in a thread reply also the thread's parent. People may learn to cc Slinky in the message that shares the link. Slinky sees every message in channels it's in (`message.channels` / `message.groups`), so this needs no `app_mentions:read`.
+- **A forward to slinky** (or the message's link pasted in a DM). Slack's forward dialog lists app DMs (verified 2026-12-31). The DM arrives with empty text and the message as an attachment (`is_share`, `is_msg_unfurl`, `channel_id`, `ts`, `author_id`, `text`, `from_url`, whose `thread_ts=` gives a reply's parent). Slinky reads the message's thread (`conversations.replies`), which also tells it whether it's in the channel (there's no `groups:read` for `conversations.info`). If it is, it replies there and DMs back a link to the thread; if not, it replies under the forward in the DM. The owner's forward joins a public channel first, as the ⋯ shortcut does, and overrides a skipped card; anyone else's respects it.
 
-The request and slinky's reply both stay in the thread: deleting someone's "cc" would need the owner's admin token, and the exchange shows others how to ask. A request on a message with a pending card decides the card ("✅ Requested by …"). A message slinky already replied to is left alone: every posted reply is recorded under its `jobKey`.
+The request and slinky's reply both stay in the thread: deleting someone's "cc" would need the owner's admin token, and the exchange shows others how to ask. A request on a message with a pending card decides the card ("✅ Requested by …"). A message slinky already replied to is left alone: every posted reply is recorded under its `jobKey`, and a reply from before that (or one whose record expired) is found in the thread.
 
-Forwarding a message to slinky doesn't work: Slack's forward dialog doesn't list app DMs.
+DMs from anyone but the owner never take the channel paths (which asked in the approval channel about a DM'd link). A DM with its own links is answered in the DM; any other gets a hint naming the `MEDIA_HOSTS` sites.
 
 ## Backfill
 

@@ -148,3 +148,12 @@ export function parseBackfill(text: string, nowS: number): Backfill | null {
   }
   return { error: BACKFILL_USAGE };
 }
+
+// The reply to a DM from anyone but the owner that slinky can't act on: what to send it.
+const SITES: Record<string, string> = { 'x.com': 'X', 'twitter.com': 'X', 'instagram.com': 'Instagram', 'youtube.com': 'YouTube' };
+export function dmHint(mediaHosts: readonly string[]): string {
+  const names = [...new Set(mediaHosts.map((h) => SITES[h] ?? h))];
+  if (names.length === 0) return "👋 Forward me a message, and I'll reply in its thread with its links minus their tracking params. Or send me a link, and I'll reply here.";
+  const on = names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}` : names[0];
+  return `👋 Forward me a message with a link to a post on ${on}, and I'll reply in its thread with the post's video or photos. Or send me the link, and I'll reply here.`;
+}

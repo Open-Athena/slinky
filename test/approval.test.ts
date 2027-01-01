@@ -5,6 +5,7 @@ import {
   cardJobKey,
   cardText,
   describeReply,
+  dmHint,
   parseBackfill,
   quote,
   reactionDecision,
@@ -108,5 +109,20 @@ describe('the card', () => {
     expect(['white_check_mark', 'heavy_check_mark', '+1', 'thumbsup', 'x', '-1', 'thumbsdown', 'eyes'].map(reactionDecision)).toEqual(
       ['post', 'post', 'post', 'post', 'skip', 'skip', 'skip', null],
     );
+  });
+});
+
+describe('dmHint', () => {
+  it('names the sites slinky fetches posts from, once each', () => {
+    expect(dmHint(['x.com', 'twitter.com', 'instagram.com', 'youtube.com'])).toBe(
+      "👋 Forward me a message with a link to a post on X, Instagram or YouTube, and I'll reply in its thread with the post's video or photos. Or send me the link, and I'll reply here.",
+    );
+    expect(dmHint(['x.com'])).toBe(
+      "👋 Forward me a message with a link to a post on X, and I'll reply in its thread with the post's video or photos. Or send me the link, and I'll reply here.",
+    );
+  });
+
+  it('without media hosts, offers clean links', () => {
+    expect(dmHint([])).toBe("👋 Forward me a message, and I'll reply in its thread with its links minus their tracking params. Or send me a link, and I'll reply here.");
   });
 });

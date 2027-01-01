@@ -225,6 +225,19 @@ describe('parseCommand', () => {
     });
   });
 
+  test('a forwarded message alone is unrolled, ready without its author; a forwarded reply, in its thread', () => {
+    const share: Card = {
+      is_share: true, is_msg_unfurl: true, channel_id: 'C0ABCD', ts: '1700000000.666666', text: 'https://x.com/a/status/1',
+      from_url: 'https://hccs.slack.com/archives/C0ABCD/p1700000000666666?thread_ts=1700000000.555555&cid=C0ABCD',
+    };
+    const cmd = parseCommand({ text: '', attachments: [share] });
+    expect(cmd).toEqual({
+      op: 'unroll',
+      source: { ref: { channel: 'C0ABCD', ts: '1700000000.666666' }, threadTs: '1700000000.555555', text: 'https://x.com/a/status/1' },
+    });
+    expect(commandReady(cmd)).toBe(true);
+  });
+
   test('a DM with no message link is an error', () => {
     expect(parseCommand({ text: 'hi slinky' })).toEqual({ error: COMMAND_HELP });
   });

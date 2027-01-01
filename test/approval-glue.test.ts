@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fakeSleep, type Route } from '@open-athena/thrds/testing';
 import type { HandlerContext } from '@open-athena/thrds/receiver';
-import { cardBlocks, type Job } from '../src/approval';
+import { cardBlocks, dmHint, type Job } from '../src/approval';
 import { clients } from '../src/clients';
 import type { Env } from '../src/env';
 import { backfill, forgetIdentity, handleEvent, handleInteraction } from '../src/handlers';
-import { RESPONSE_URL, env as base, fakeKV, ok, recording } from './fake';
+import { RESPONSE_URL, env as base, fail, fakeKV, ok, recording } from './fake';
 
 function slack(routes: Record<string, Route>, e: Env) {
   const { fetch, calls, said } = recording(routes);
@@ -153,6 +153,18 @@ describe('requests', () => {
     expect(calls()).toEqual([]);
   });
 
+  it('leaves alone a message whose thread has its reply, with no record of it', async () => {
+    const { kv } = fakeKV();
+    const e = { ...base, PENDING: kv, REQUEST_EMOJI: 'slinky' } as Env;
+    const { c, calls } = slack({
+      'conversations.history': ok({ messages: [{ ts: '7.000007', user: 'U0ANN', text: tracked, reply_count: 1 }] }),
+      'conversations.replies': ok({ messages: [{ ts: '7.000007', user: 'U0ANN' }, { ts: '7.000008', bot_id: 'B0SLINKY' }] }),
+      'auth.test': ok({ user_id: 'U0SLINKY', bot_id: 'B0SLINKY' }),
+    }, e);
+    await handleEvent({ type: 'reaction_added', user: 'U0BOB', reaction: 'slinky', item: { type: 'message', channel: 'C0CH', ts: '7.000007' } }, e, c);
+    expect(calls().map((x) => x.method)).toEqual(['conversations.history', 'conversations.replies', 'auth.test']);
+  });
+
   it("unrolls a thread's parent when a reply mentions @Slinky", async () => {
     const { kv } = fakeKV();
     const e = { ...base, APPROVAL_CHANNEL: 'C0ADMIN', PENDING: kv } as Env;
@@ -167,6 +179,132 @@ describe('requests', () => {
     ]);
   });
 });
+
+describe('DMs from anyone but the owner', () => {
+  const dmMsg = { type: 'message', channel_type: 'im', channel: 'D0ANN', user: 'U0ANN', ts: '8.000001' };
+  const share = { is_share: true, is_msg_unfurl: true, channel_id: 'C0CH', ts: '7.000007', author_id: 'U0ANN', text: tracked };
+  const withKV = (initial: Record<string, unknown> = {}) => {
+    const { kv, entries } = fakeKV(initial);
+    return { e: { ...base, APPROVAL_CHANNEL: 'C0ADMIN', PENDING: kv } as Env, entries };
+  };
+  const status = (text: string) => ({ as: 'bot', http: 'POST', method: 'chat.postMessage', body: { channel: 'D0ANN', text, unfurl_links: false, unfurl_media: false } });
+  const getPermalink = { as: 'bot', http: 'GET', method: 'chat.getPermalink', body: { channel: 'C0CH', message_ts: '7.000007' } };
+  const readThread = { as: 'bot', http: 'GET', method: 'conversations.replies', body: { channel: 'C0CH', ts: '7.000007', limit: '200' } };
+
+  it('unrolls a link DM\'d to it in the DM, without asking', async () => {
+    const { e, entries } = withKV();
+    const { c, calls } = slack({ 'chat.postMessage': ok({ ts: '8.000002' }) }, e);
+    await handleEvent({ ...dmMsg, text: tracked }, e, c);
+    expect(calls()).toEqual([noteIn('D0ANN', '8.000001')]);
+    expect(Object.keys(entries())).toEqual(['approval:D0ANN:8.000001']);
+  });
+
+  it('answers anything else with a hint', async () => {
+    const { e } = withKV();
+    const { c, calls } = slack({ 'chat.postMessage': ok({ ts: '8.000002' }) }, e);
+    await handleEvent({ ...dmMsg, text: 'hi slinky' }, e, c);
+    expect(calls()).toEqual([status(dmHint([]))]);
+  });
+
+  it('unrolls a forwarded message in its thread, and says where', async () => {
+    const { e, entries } = withKV();
+    const { c, calls } = slack({
+      'conversations.replies': ok({ messages: [{ ts: '7.000007', user: 'U0ANN' }] }),
+      'auth.test': ok({ user_id: 'U0SLINKY', bot_id: 'B0SLINKY' }),
+      'chat.postMessage': ok({ ts: '7.000008' }),
+      'chat.getPermalink': ok({ permalink }),
+    }, e);
+    await handleEvent({ ...dmMsg, text: '', attachments: [share] }, e, c);
+    expect(calls()).toEqual([
+      readThread,
+      { as: 'bot', http: 'POST', method: 'auth.test', body: {} },
+      noteIn('C0CH', '7.000007'),
+      getPermalink,
+      status(`✅ replied in <${permalink}|its thread>\n🧹 replied with the clean URL`),
+    ]);
+    expect(entries()).toEqual({ [key]: { value: { target, reply, text: '', decided: 'posted' }, ttl: MONTH } });
+  });
+
+  it("unrolls a forwarded message in the DM when it can't read its channel", async () => {
+    const { e } = withKV();
+    const { c, calls } = slack({ 'conversations.replies': fail('not_in_channel'), 'chat.postMessage': ok({ ts: '8.000002' }) }, e);
+    await handleEvent({ ...dmMsg, text: '', attachments: [share] }, e, c);
+    expect(calls()).toEqual([
+      readThread,
+      noteIn('D0ANN', '8.000001'),
+      status("📬 I'm not in <#C0CH>, so I replied here\n🧹 replied with the clean URL"),
+    ]);
+  });
+
+  it('leaves alone a forwarded message it already replied to, in its thread', async () => {
+    const { e } = withKV();
+    const { c, calls } = slack({
+      'conversations.replies': ok({ messages: [{ ts: '7.000007', user: 'U0ANN' }, { ts: '7.000008', bot_id: 'B0SLINKY' }] }),
+      'auth.test': ok({ user_id: 'U0SLINKY', bot_id: 'B0SLINKY' }),
+      'chat.postMessage': ok({ ts: '8.000002' }),
+      'chat.getPermalink': ok({ permalink }),
+    }, e);
+    await handleEvent({ ...dmMsg, text: '', attachments: [share] }, e, c);
+    expect(calls()).toEqual([
+      readThread,
+      { as: 'bot', http: 'POST', method: 'auth.test', body: {} },
+      getPermalink,
+      status(`✔️ already unrolled in <${permalink}|its thread>`),
+    ]);
+  });
+
+  it("won't unroll a forwarded message that was skipped", async () => {
+    const { e } = withKV({ [key]: { ...job, decided: '⏭ Skipped by <@U0OWNER>' } });
+    const { c, calls } = slack({ 'chat.postMessage': ok({ ts: '8.000002' }) }, e);
+    await handleEvent({ ...dmMsg, text: '', attachments: [share] }, e, c);
+    expect(calls()).toEqual([status("⏭ that one was skipped in the approval channel, so I won't reply to it")]);
+  });
+
+  it("decides a forwarded message's pending card as requested", async () => {
+    const { e, entries } = withKV({ [key]: { ...job, card: '9.000009' } });
+    const { c, calls } = slack({
+      'conversations.replies': ok({ messages: [{ ts: '7.000007', user: 'U0ANN' }] }),
+      'auth.test': ok({ user_id: 'U0SLINKY', bot_id: 'B0SLINKY' }),
+      'chat.postMessage': ok({ ts: '7.000008' }),
+      'chat.update': ok(),
+      'chat.getPermalink': ok({ permalink }),
+    }, e);
+    await handleEvent({ ...dmMsg, text: '', attachments: [share] }, e, c);
+    expect(calls()).toEqual([
+      readThread,
+      { as: 'bot', http: 'POST', method: 'auth.test', body: {} },
+      noteIn('C0CH', '7.000007'),
+      cardUpdate('✅ Requested by <@U0ANN>'),
+      getPermalink,
+      status(`✅ replied in <${permalink}|its thread>`),
+    ]);
+    expect(entries()[key]).toEqual({ value: { ...job, card: '9.000009', decided: '✅ Requested by <@U0ANN>' }, ttl: MONTH });
+  });
+});
+
+describe("the owner's forwards", () => {
+  it('unroll even their own message (rather than strip its previews)', async () => {
+    const { kv } = fakeKV();
+    const e = { ...base, PENDING: kv, MEDIA_HOSTS: 'x.com' } as Env;
+    const own = { is_share: true, is_msg_unfurl: true, channel_id: 'C0CH', ts: '7.000007', author_id: 'U0OWNER', text: 'https://x.com/a/status/1' };
+    const { c, calls } = slack({
+      'conversations.join': ok({ channel: { id: 'C0CH' }, warning: 'already_in_channel' }),
+      'conversations.replies': ok({ messages: [{ ts: '7.000007', user: 'U0OWNER' }] }),
+      'auth.test': ok({ user_id: 'U0SLINKY', bot_id: 'B0SLINKY' }),
+      'chat.postMessage': ok({ ts: '8.000002' }),
+    }, e);
+    await handleEvent({ type: 'message', channel_type: 'im', channel: 'D0OWN', user: 'U0OWNER', ts: '8.000001', text: '', attachments: [own] }, e, c);
+    // The post's media couldn't be had (no fake route for the source), so nothing was posted in its thread.
+    expect(calls()).toEqual([
+      { as: 'bot', http: 'POST', method: 'conversations.join', body: { channel: 'C0CH' } },
+      readThreadOf('C0CH', '7.000007'),
+      { as: 'bot', http: 'POST', method: 'auth.test', body: {} },
+      { as: 'bot', http: 'POST', method: 'chat.postMessage', body: { channel: 'D0OWN', text: '🤷 no video or photo I could get from the linked post', unfurl_links: false, unfurl_media: false } },
+    ]);
+  });
+});
+
+const readThreadOf = (channel: string, ts: string) => ({ as: 'bot', http: 'GET', method: 'conversations.replies', body: { channel, ts, limit: '200' } });
 
 describe('backfill', () => {
   const tracked2 = 'and https://example.com/b?fbclid=y';
@@ -201,8 +339,8 @@ describe('backfill', () => {
     expect(calls()).toEqual([
       { as: 'bot', http: 'POST', method: 'conversations.join', body: { channel: 'C0CH' } },
       { as: 'bot', http: 'GET', method: 'conversations.history', body: { channel: 'C0CH', oldest: '1', limit: '200' } },
-      { as: 'bot', http: 'POST', method: 'auth.test', body: {} },
       { as: 'bot', http: 'GET', method: 'conversations.replies', body: { channel: 'C0CH', ts: '2.000000', limit: '200' } },
+      { as: 'bot', http: 'POST', method: 'auth.test', body: {} },
       { as: 'bot', http: 'GET', method: 'chat.getPermalink', body: { channel: 'C0CH', message_ts: '1.000000' } },
       {
         as: 'bot', http: 'POST', method: 'chat.postMessage',
@@ -222,7 +360,7 @@ describe('backfill', () => {
       'conversations.replies': ok({ messages: [{ ts: '1.000000', user: 'U0PAT' }, { ts: '1.000001', user: 'U0OWNER', files: [{ id: 'F1' }] }] }),
     }, e);
     expect(await backfill('C0CH', 1, e, c)).toEqual('🤷 nothing new to ask about in <#C0CH>\nskipped 1 already unrolled (a reply in its thread has a file)');
-    expect(calls().map((x) => x.method)).toEqual(['conversations.join', 'conversations.history', 'auth.test', 'conversations.replies']);
+    expect(calls().map((x) => x.method)).toEqual(['conversations.join', 'conversations.history', 'conversations.replies', 'auth.test']);
   });
 
   it('needs an approval channel', async () => {
