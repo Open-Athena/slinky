@@ -241,10 +241,12 @@ interface YtPost {
 export const WITHHELD_NOTE = "_Only the reel's cover: Instagram doesn't share this reel's video (it has licensed music)._";
 
 // The upload's comment: `*@author*` (linked to their profile: a link in an upload's comment
-// doesn't unfurl, verified 2026-12-28), then the post's text as a `>` quote (escaped for
-// mrkdwn; runs of blank lines collapsed; cut at COMMENT_LINES lines and COMMENT_MAX code points),
-// then WITHHELD_NOTE if the post's video was withheld.
-export function uploadComment(post: Pick<PostMedia, 'author' | 'profile' | 'text' | 'withheld'>): string {
+// doesn't unfurl, verified 2026-12-28), WITHHELD_NOTE if the post's video was withheld, any
+// `notes`, then the post's text as a `>>>` quote (escaped for mrkdwn; runs of blank lines
+// collapsed; cut at COMMENT_LINES lines and COMMENT_MAX code points). `>>>` quotes the rest of
+// the message, so the quote comes last; per-line `>` would do, but Slack converts each line
+// after the first to start with a space (verified 2026-12-31).
+export function uploadComment(post: Pick<PostMedia, 'author' | 'profile' | 'text' | 'withheld'>, notes: readonly string[] = []): string {
   let lines = post.text.split('\n').map((l) => l.replace(/\s+/g, ' ').trim())
     .filter((l, i, all) => l || (i > 0 && all[i - 1]));
   while (lines.at(-1) === '') lines.pop();
@@ -258,6 +260,6 @@ export function uploadComment(post: Pick<PostMedia, 'author' | 'profile' | 'text
   if (cut) text = `${text}…`;
   const handle = `@${escape(post.author)}`;
   const who = post.author ? `*${post.profile ? `<${post.profile}|${handle}>` : handle}*` : '';
-  const quote = text ? escape(text).split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n') : '';
-  return [who, quote, post.withheld ? WITHHELD_NOTE : ''].filter(Boolean).join('\n');
+  const quote = text ? `>>> ${escape(text)}` : '';
+  return [who, post.withheld ? WITHHELD_NOTE : '', ...notes, quote].filter(Boolean).join('\n');
 }

@@ -200,30 +200,30 @@ describe('instagramEmbedMedia', () => {
 });
 
 describe('uploadComment', () => {
-  test('bold handle, then the text as an escaped quote, line breaks kept and blank runs collapsed', () => {
-    expect(uploadComment({ author: 'SpaceX', text: 'Catch &   <release>\n\n\n\nT+22:31  ' })).toBe('*@SpaceX*\n> Catch &amp; &lt;release&gt;\n>\n> T+22:31');
+  test('bold handle, then the text as an escaped `>>>` quote, line breaks kept and blank runs collapsed', () => {
+    expect(uploadComment({ author: 'SpaceX', text: 'Catch &   <release>\n\n\n\nT+22:31  ' })).toBe('*@SpaceX*\n>>> Catch &amp; &lt;release&gt;\n\nT+22:31');
   });
 
   test('cuts long text at 300 code points', () => {
-    expect(uploadComment({ author: 'a', text: '🚀'.repeat(400) })).toBe(`*@a*\n> ${'🚀'.repeat(299)}…`);
+    expect(uploadComment({ author: 'a', text: '🚀'.repeat(400) })).toBe(`*@a*\n>>> ${'🚀'.repeat(299)}…`);
   });
 
   test('cuts at 6 lines', () => {
-    expect(uploadComment({ author: 'a', text: '1\n2\n3\n4\n5\n6\n7\n8' })).toBe('*@a*\n> 1\n> 2\n> 3\n> 4\n> 5\n> 6…');
+    expect(uploadComment({ author: 'a', text: '1\n2\n3\n4\n5\n6\n7\n8' })).toBe('*@a*\n>>> 1\n2\n3\n4\n5\n6…');
   });
 
   test("the handle links to the author's profile when known", () => {
     expect(uploadComment({ author: 'eleanalittle', profile: 'https://www.instagram.com/eleanalittle/', text: 'Turn calming bumps' }))
-      .toBe('*<https://www.instagram.com/eleanalittle/|@eleanalittle>*\n> Turn calming bumps');
+      .toBe('*<https://www.instagram.com/eleanalittle/|@eleanalittle>*\n>>> Turn calming bumps');
   });
 
   test('just the quote without an author; just the author without text', () => {
-    expect([uploadComment({ author: '', text: 'hi' }), uploadComment({ author: 'a', text: '' })]).toEqual(['> hi', '*@a*']);
+    expect([uploadComment({ author: '', text: 'hi' }), uploadComment({ author: 'a', text: '' })]).toEqual(['>>> hi', '*@a*']);
   });
 
-  test("says when a reel's video was withheld", () => {
-    expect(uploadComment({ author: 'secret_nyc', text: 'Floating tree', withheld: true })).toBe(
-      "*@secret_nyc*\n> Floating tree\n_Only the reel's cover: Instagram doesn't share this reel's video (it has licensed music)._",
+  test("says when a reel's video was withheld, and any notes, before the quote", () => {
+    expect(uploadComment({ author: 'secret_nyc', text: 'Floating tree', withheld: true }, ['(sans tracking: x)'])).toBe(
+      "*@secret_nyc*\n_Only the reel's cover: Instagram doesn't share this reel's video (it has licensed music)._\n(sans tracking: x)\n>>> Floating tree",
     );
   });
 });

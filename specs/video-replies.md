@@ -10,17 +10,17 @@ On a channel message (anyone's) that links to an X or Instagram post, slinky rep
 
 ```
 *@hellgateny*
-> Looks like a bike lane is back on the menu.
+>>> Looks like a bike lane is back on the menu.
 ```
 
-(escaped; line breaks kept, runs of blank lines collapsed; cut at 6 lines / 300 code points). The handle links to the author's profile (`x.com/<handle>`, `instagram.com/<handle>/`): links in an upload's comment don't unfurl (verified 2026-12-28: no preview after 40 s, for an Instagram and an X profile link, while the same links in a `chat.postMessage` with unfurls off then given the file by `chat.update` `file_ids` didn't either). Hosts are configured by `MEDIA_HOSTS`, which is empty (off) by default.
+(escaped; line breaks kept, runs of blank lines collapsed; cut at 6 lines / 300 code points). The quote is a `>>>` one, which quotes the rest of the message, so any notes (withheld video, sanitize) go above it. With a `>` per line, Slack's conversion to rich text starts every line after the first with a space, which shows as an indent (verified 2026-12-31). The handle links to the author's profile (`x.com/<handle>`, `instagram.com/<handle>/`): links in an upload's comment don't unfurl (verified 2026-12-28: no preview after 40 s, for an Instagram and an X profile link, while the same links in a `chat.postMessage` with unfurls off then given the file by `chat.update` `file_ids` didn't either). Hosts are configured by `MEDIA_HOSTS`, which is empty (off) by default.
 
 - **What's uploaded.** X: a post's videos and GIFs (MP4s), not its photos, which Slack's own preview shows. Instagram: its videos and photos, a carousel's items in order; a reel with licensed music (no `video_url`) gets its cover photo, and the comment says the video was withheld (`WITHHELD_NOTE`). Getting that video would mean posing as a browser to Instagram's logged-out GraphQL endpoint (as yt-dlp does, with TLS impersonation); slinky doesn't.
 - **Size.** At most 4 files per message, each capped at `MEDIA_MAX_MB` (default 25). For X, the variant is chosen by bitrate (`pickFormat`: the highest MP4 at or under 2.5 Mbps, about 720p, else the lowest), since `.url` is the 4K file. The download checks `Content-Length` before reading the body, and the type (`video/*` or `image/*`).
 - **Working reaction.** While slinky fetches a message's media, the message carries a `WORKING_EMOJI` reaction (`hourglass_flowing_sand` in `wrangler.toml`; a custom emoji's name works too), removed when done. Needs `reactions:write`.
 - **Enrich.** A message that got media gets no enrich mirror reply as well: the comment already carries the text. Enrich is off by default now anyway (`ENRICH_HOSTS = ""`): its Instagram, TikTok and Reddit mirrors are dead (ddinstagram doesn't resolve, vxtiktok was shut down after a legal request, rxddit returns 502), and Slack's own X preview beats fixupx's card, which adds its branding and nothing else.
 - **Failures** (login wall, a blocked source, too big) are logged and otherwise silent. The on-demand runs (`runOn`) report them.
-- **Sanitize**: when a message gets media, sanitize's `(sans tracking: …)` note goes on its own line of the first reply's comment, rather than in a separate reply. X share links nearly always carry `?s=…&t=…`, so separate replies would double up on most X links. The owner's own messages are still edited in place, as before.
+- **Sanitize**: when a message gets media, sanitize's `(sans tracking: …)` note goes on its own line of the first reply's comment, above the quote, rather than in a separate reply. X share links nearly always carry `?s=…&t=…`, so separate replies would double up on most X links. The owner's own messages are still edited in place, as before.
 
 ## Sources (researched 2026-12-28; raw responses in `tmp/video-research/`)
 

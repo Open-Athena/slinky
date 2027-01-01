@@ -222,7 +222,7 @@ describe('media replies', () => {
         as: 'bot', http: 'POST', method: 'files.completeUploadExternal',
         body: {
           files: [{ id: 'F01', title: '@nasa' }], channel_id: 'C0CH', thread_ts: '7.000007',
-          initial_comment: '*<https://x.com/nasa|@nasa>*\n> Liftoff!\n(sans tracking: https://x.com/nasa/status/123)',
+          initial_comment: '*<https://x.com/nasa|@nasa>*\n(sans tracking: https://x.com/nasa/status/123)\n>>> Liftoff!',
         },
       },
       { as: 'bot', http: 'POST', method: 'reactions.remove', body: reaction },
@@ -274,7 +274,7 @@ describe('media replies', () => {
       ['upload_url', 'JPG3'],
       ['files.completeUploadExternal', {
         files: [1, 2, 3].map((i) => ({ id: `F0${i}`, title: '@hellgateny' })), channel_id: 'C0CH', thread_ts: '7.000007',
-        initial_comment: '*<https://www.instagram.com/hellgateny/|@hellgateny>*\n> Looks like a bike lane is back on the menu.',
+        initial_comment: '*<https://www.instagram.com/hellgateny/|@hellgateny>*\n>>> Looks like a bike lane is back on the menu.',
       }],
     ]);
   });

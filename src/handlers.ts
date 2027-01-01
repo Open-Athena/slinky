@@ -840,7 +840,7 @@ async function replyWithMedia(
         if (got.type.startsWith('video/')) videos++;
       }
       if (files.length === 0) continue;
-      const comment = [uploadComment(found.post), r.videos + r.images === 0 ? note ?? '' : ''].filter(Boolean).join('\n');
+      const comment = uploadComment(found.post, r.videos + r.images === 0 && note ? [note] : []);
       const done = await step(`uploading ${name}`, () => bot.with({ timeoutMs: UPLOAD_TIMEOUT_MS }).uploadFiles(files, {
         channel: dest.channel, threadTs: dest.thread, ...(comment ? { initialComment: comment } : {}),
       }));
